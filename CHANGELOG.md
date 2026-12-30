@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.4.22 (candidate)
+
+- GIF output by default, optional 216 px and existing AAP choices.
+- Direct 16-bit LZW parent table when heap permits, with 12-bit fallback. Unchanged SPI output.
+- Album uploads use sequential 16 KiB parts, duplicate acknowledgement and final validation. Refresh the browser editor after upgrading.
+- Keep the device password in a private local header. Keep the header and firmware out of public releases.
+
+## 0.4.21
+
+AAP2 packed indices and adjustable palette limits.
+
+## 0.4.19 and 0.4.20
+
+AAP1 playback, 16 slots and browser-side file size comparison.

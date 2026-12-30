@@ -1,0 +1,65 @@
+#pragma once
+#include <Arduino.h>
+#include <SPI.h>
+#include <Adafruit_ST7789.h>
+#include <algorithm>
+
+namespace aap_spi {
+// Board-specific HSPI helpers. The ST7789 expects high byte first; the
+// ESP8266 core's writeBytes() reads its source as aligned uint32_t words.
+// Call only inside a display transaction, with RAMWR already selected.
+inline void writeWire(const uint16_t* alignedWire,size_t pixels){
+  if(pixels)SPI.writeBytes(reinterpret_cast<const uint8_t*>(alignedWire),uint32_t(pixels)*2u);
+}
+inline void writeRGB565(const uint16_t* native,size_t pixels){
+  alignas(4) uint16_t wire[64]{};
+  while(pixels){
+    const size_t n=std::min(pixels,size_t(64));
+    for(size_t i=0;i<n;++i)wire[i]=__builtin_bswap16(native[i]);
+    writeWire(wire,n);native+=n;pixels-=n;
+  }
+}
+inline void writeSolid(uint16_t color,uint32_t pixels){
+  alignas(4) uint16_t wire[128];
+  const uint16_t swapped=__builtin_bswap16(color);
+  const uint32_t initialized=(std::min(pixels,uint32_t(128))+1u)&~1u;
+  for(uint32_t i=0;i<initialized;++i)wire[i]=swapped;
+  while(pixels){
+    const uint32_t n=std::min(pixels,uint32_t(128));
+    writeWire(wire,n);pixels-=n;
+  }
+}
+
+// Keep Adafruit's initialization/rotation/commands and pixel primitives.
+// Accelerate the virtual rectangle and line APIs used by all screens.
+// All clipping takes place before converting coordinates to uint16_t.
+class FastST7789 : public Adafruit_ST7789 {
+  bool clippedRect(int16_t x,int16_t y,int16_t w,int16_t h,uint16_t color){
+    int32_t left=x,top=y,ww=w,hh=h;
+    if(!ww||!hh)return false;
+    if(ww<0){left+=ww+1;ww=-ww;}
+    if(hh<0){top+=hh+1;hh=-hh;}
+    const int32_t right=std::min(left+ww,int32_t(width()));
+    const int32_t bottom=std::min(top+hh,int32_t(height()));
+    left=std::max(left,int32_t(0));top=std::max(top,int32_t(0));
+    if(right<=left||bottom<=top)return false;
+    const uint16_t rw=right-left,rh=bottom-top;
+    setAddrWindow(left,top,rw,rh);
+    const uint32_t count=uint32_t(rw)*rh;
+    if(count<=4u)writeColor(color,count);
+    else writeSolid(color,count);
+    return true;
+  }
+public:
+  FastST7789(int8_t cs,int8_t dc,int8_t rst):Adafruit_ST7789(cs,dc,rst){}
+  void writeFillRect(int16_t x,int16_t y,int16_t w,int16_t h,uint16_t c) override{clippedRect(x,y,w,h,c);}
+  void writeFastHLine(int16_t x,int16_t y,int16_t w,uint16_t c) override{clippedRect(x,y,w,1,c);}
+  void writeFastVLine(int16_t x,int16_t y,int16_t h,uint16_t c) override{clippedRect(x,y,1,h,c);}
+  void fillRect(int16_t x,int16_t y,int16_t w,int16_t h,uint16_t c) override{
+    startWrite();clippedRect(x,y,w,h,c);endWrite();
+  }
+  void drawFastHLine(int16_t x,int16_t y,int16_t w,uint16_t c) override{fillRect(x,y,w,1,c);}
+  void drawFastVLine(int16_t x,int16_t y,int16_t h,uint16_t c) override{fillRect(x,y,1,h,c);}
+  void fillScreen(uint16_t c) override{fillRect(0,0,width(),height(),c);}
+};
+}
