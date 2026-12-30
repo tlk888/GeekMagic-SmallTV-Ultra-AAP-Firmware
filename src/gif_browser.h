@@ -183,71 +183,7 @@ function reduceColors(q,max){
   for(let i=0;i<indices.length;i++)indices[i]=to[indices[i]];
   return q;
 }
-// AAP2: display-order palette, changed rectangles and runs. The decoder
-// only needs the preceding line, not a framebuffer or LZW dictionary.
-function packRuns(pixels,width,bits=8){
-  const out=[];
-  function token(op,n){
-    if(n<64)out.push(op+n-1);
-    else out.push(op+63,n&255,n>>8);
-  }
-  let i=0,start=0;
-  function flush(){
-    if(i===start)return;
-    if(Math.ceil((i-start)*bits/8)<i-start){
-      token(192,i-start);
-      let buf=0,n=0;
-      for(let j=start;j<i;j++){
-        buf|=pixels[j]<<n;n+=bits;
-        if(n>=8){out.push(buf&255);buf>>>=8;n-=8;}
-      }
-      if(n)out.push(buf);
-      return;
-    }
-    token(0,i-start);
-    for(let j=start;j<i;j++)out.push(pixels[j]);
-  }
-  while(i<pixels.length){
-    let repeat=1,above=0;
-    while(i+repeat<pixels.length&&pixels[i+repeat]===pixels[i])repeat++;
-    if(repeat<4&&i>=width)
-      while(i+above<pixels.length&&pixels[i+above]===pixels[i+above-width])above++;
-    if(repeat>=4||above>=3){
-      flush();
-      if(above>repeat){token(128,above);i+=above;}
-      else {token(64,repeat);out.push(pixels[i]);i+=repeat;}
-      start=i;
-    }else i++;
-  }
-  flush();return new Uint8Array(out);
-}
-function packedWriter(w,h){
-  const chunks=[new Uint8Array([65,65,80,50,w,h])];
-  let length=6,previous=null;
-  function add(data){chunks.push(data);length+=data.length;}
-  return {
-    frame(x,y,width,height,delay,pal,count,pixels){
-      if(length>limit)return length;
-      const index=new Map(),table=[],ids=new Uint8Array(count);
-      for(let i=0;i<count;i++){
-        const rgb=((pal[3*i]&248)<<8)|((pal[3*i+1]&252)<<3)|(pal[3*i+2]>>3);
-        if(!index.has(rgb)){index.set(rgb,index.size);table.push(rgb>>8,rgb&255);}
-        ids[i]=index.get(rgb);
-      }
-      count=index.size;
-      const bits=Math.max(1,Math.ceil(Math.log2(count)));
-      const reuse=previous&&previous.size<=(1<<bits)&&Array.from(index.keys()).every(c=>previous.has(c));
-      const remap=reuse?Uint8Array.from(index.keys(),c=>previous.get(c)):null;
-      const mapped=pixels.map(i=>reuse?remap[ids[i]]:ids[i]);
-      const n=reuse?0:count,ms=Math.max(20,Math.min(60000,Math.round(delay)));
-      add(new Uint8Array([ms&255,ms>>8,x,y,width,height,n&255,n>>8]));
-      if(!reuse){add(new Uint8Array(table));previous=index;}
-      add(packRuns(mapped,width,bits));return length;
-    },
-    finish(){return new Blob([...chunks,new Uint8Array(2)],{type:"application/x-aap"});}
-  };
-}
-function writer(w,h,packed=null,maxColors=256){
+function writer(w,h,maxColors=256){
   const parts=[];let length=0,first=true;
   // Compare actual quantized display colors, not palette indexes: local
   // palettes can change between frames. Encode only the rectangle whose
@@ -282,12 +218,11 @@ function writer(w,h,packed=null,maxColors=256){
       if(n<0){n=count++;remap[old]=n;compact.set(q.pal.subarray(old*3,old*3+3),n*3);}
       pixels[pos++]=n;
     }
-    const packedSize=packed?packed.frame(left,top,fw,fh,delay,compact,count,pixels):Infinity;
-    if(length>limit)return packedSize;
+    if(length>limit)return length;
     const minBits=Math.max(2,Math.ceil(Math.log2(count))),data=encode(pixels,minBits);
     add([0x21,0xf9,4,4,...word(Math.min(6000,Math.max(2,Math.round(delay/10)))),0,0]);
     add([0x2c,...word(left),...word(top),...word(fw),...word(fh),128|(minBits-1)]);add(compact.subarray(0,3*(1<<minBits)));add([minBits]);
-    for(let i=0;i<data.length;i+=255){const b=data.subarray(i,i+255);add([b.length]);add(b);}add([0]);return Math.min(length,packedSize);
+    for(let i=0;i<data.length;i+=255){const b=data.subarray(i,i+255);add([b.length]);add(b);}add([0]);return length;
   },finish(){add([0x3b]);return new Blob(parts,{type:"image/gif"});}};
 }
 async function convert(source,max,notify,crop,maxColors){
@@ -296,7 +231,7 @@ async function convert(source,max,notify,crop,maxColors){
   const ctx=canvas.getContext("2d",{willReadFrequently:true});
   const tile=document.createElement("canvas"),tc=tile.getContext("2d");
   const resized=document.createElement("canvas");resized.width=w;resized.height=h;const rc=resized.getContext("2d",{willReadFrequently:true});
-  const packed=packedWriter(w,h),wr=writer(w,h,packed,maxColors),first=source.frames[0];let prev=null,saved=null;
+  const wr=writer(w,h,maxColors),first=source.frames[0];let prev=null,saved=null;
   function clear(x,y,w,h,transparent){
     ctx.clearRect(x,y,w,h);
     if(!transparent&&source.global&&source.bg*3+2<source.global.length){const p=source.bg*3;ctx.fillStyle="rgb("+source.global[p]+","+source.global[p+1]+","+source.global[p+2]+")";ctx.fillRect(x,y,w,h);}
@@ -332,21 +267,17 @@ async function convert(source,max,notify,crop,maxColors){
     prev=f;notify("Converting "+w+" x "+h+": "+(n+1)+"/"+source.frames.length);
     if(n%4===0)await new Promise(r=>setTimeout(r,0));
   }
-  return {gif:wr.finish(),packed:packed.finish(),w,h};
+  return {gif:wr.finish(),w,h};
 }
-function choose(original,converted,budget,fast=false){
+function choose(original,converted,budget){
   const options=[];
   if(original)options.push({blob:original,name:"GIF original"});
-  if(converted)options.push({blob:converted.gif,name:"GIF delta"},{blob:converted.packed,name:"AAP"});
+  if(converted)options.push({blob:converted.gif,name:"GIF delta"});
   const valid=options.filter(o=>o.blob.size<=Math.min(limit,budget)).sort((a,b)=>a.blob.size-b.blob.size);
   if(!valid.length)return null;
-  if(fast==="gif"){const g=valid.find(o=>o.name!=="AAP");return g?{...g,options}:null;}
-  if(fast==="force"){const aap=valid.find(o=>o.name==="AAP");return aap?{...aap,options}:null;}
-  const best=valid[0];
-  const quick=valid.find(o=>o.name==="AAP"&&o.blob.size<=best.blob.size*((fast===true||fast==="prefer")?1.10:1));
-  return {...(quick||best),options};
+  return {...valid[0],options};
 }
-async function prepare(file,max,notify,crop=null,source=null,fast=false,budget=limit,maxColors=256){
+async function prepare(file,max,notify,crop=null,source=null,budget=limit,maxColors=256){
   if(![16,32,64,128,256].includes(maxColors))throw Error("Invalid palette size");
   if(![240,216,200,160,120].includes(max))throw Error("Invalid output size");
   budget=Math.min(limit,budget);
@@ -355,7 +286,7 @@ async function prepare(file,max,notify,crop=null,source=null,fast=false,budget=l
   const original=maxColors===256&&src.kind==="gif"&&!crop&&src.width<=max&&src.height<=max&&src.frames.every(f=>f.dispose<=2)?file:null;
   for(const size of [...new Set([max,Math.min(max,216),Math.min(max,200),Math.min(max,160),Math.min(max,120),Math.min(max,96)])]){
     const converted=await convert(src,size,notify,crop,maxColors);
-    const best=choose(size===max?original:null,converted,budget,fast);
+    const best=choose(size===max?original:null,converted,budget);
     if(best)return {...best,...outputGeometry(src,size,crop)};
   }
   throw Error("Animation exceeds the limit. Increase the file budget or choose a shorter animation.");
@@ -384,7 +315,7 @@ async function uploadParts(url,blob,filename,notify){
     }
   }
 }
-return {uploadParts,prepare,choose,packedWriter,packRuns,fit,reader,decode,encode,writer,webpReader,webpFrameBlob,readSource,cropRect,outputGeometry};
+return {uploadParts,prepare,choose,fit,reader,decode,encode,writer,webpReader,webpFrameBlob,readSource,cropRect,outputGeometry};
 })();
 if(typeof document!=="undefined")window.AAPGif.setupEditor=function(form){
   const $=id=>document.getElementById(id);
@@ -447,19 +378,18 @@ if(typeof document!=="undefined")window.AAPGif.setupEditor=function(form){
   form.addEventListener("submit",async e=>{
     e.preventDefault();if(busy||!source||!file)return;busy=true;
     const selected=mode.value==="crop"?{...crop}:null,target=Number(max.value),targetSlot=slot.value;
-    const optimize=$("gifOptimize").value;
-    const fields=[input,mode,max,slot,size,x,y,button,$("gifResetCrop"),$("gifOptimize"),$("gifBudget"),$("gifColors")];fields.forEach(el=>el.disabled=true);
+    const fields=[input,mode,max,slot,size,x,y,button,$("gifResetCrop"),$("gifBudget"),$("gifColors")];fields.forEach(el=>el.disabled=true);
     try{
       progress.textContent="Preparing animation...";
       const budget=Number(form.dataset.budget);
-      const plan=await AAPGif.prepare(file,target,msg=>progress.textContent=msg,selected,source,optimize,Math.min(budget,Number($("gifBudget").value)*1024),Number($("gifColors").value));
+      const plan=await AAPGif.prepare(file,target,msg=>progress.textContent=msg,selected,source,Math.min(budget,Number($("gifBudget").value)*1024),Number($("gifColors").value));
       const {blob,name,w,h}=plan;
       const kb=b=>(b/1024).toFixed(1)+" KiB";
       const summary=plan.options.map(o=>o.name+" "+(o.blob.size>800*1024?">800 KiB":kb(o.blob.size))).join(" / ");
       progress.textContent=summary;
       if(!confirm(summary+"\n\nUpload "+name+" "+w+"x"+h+" ("+kb(blob.size)+") to slot "+targetSlot+"?\nEstimated free budget afterwards: "+kb(budget-blob.size)))throw Error("Cancelled. "+summary);
       progress.textContent="Uploading "+name+" "+kb(blob.size)+"...";
-      await AAPGif.uploadParts(form.action+"&slot="+encodeURIComponent(targetSlot),blob,name==="AAP"?"animation.aap":"animation.gif",msg=>progress.textContent=msg);
+      await AAPGif.uploadParts(form.action+"&slot="+encodeURIComponent(targetSlot),blob,"animation.gif",msg=>progress.textContent=msg);
       progress.textContent="100% saved in slot "+targetSlot+" ("+kb(blob.size)+"). ";
       const link=document.createElement("a");link.href="/album";link.textContent="Refresh album";progress.appendChild(link);
     }catch(err){progress.textContent=err.message;busy=false;fields.forEach(el=>el.disabled=false);}

@@ -10,11 +10,7 @@
 namespace aap_gif {
 constexpr uint8_t SLOTS=16;
 constexpr uint32_t MAX_FILE=800u*1024u, RESERVE=32768;
-inline String slotPath(unsigned slot,bool packed){return String("/aap-gif-")+slot+(packed?".aap":".gif");}
-inline String path(unsigned slot){
-  String old=slotPath(slot,false);
-  return LittleFS.exists(old)?old:slotPath(slot,true);
-}
+inline String path(unsigned slot){return String("/aap-gif-")+slot+".gif";}
 inline bool exists(unsigned slot){return slot>=1&&slot<=SLOTS&&LittleFS.exists(path(slot));}
 inline int nextSlot(unsigned after){for(unsigned n=0;n<SLOTS;++n){unsigned s=(after+n)%SLOTS+1;if(exists(s))return s;}return 0;}
 inline int read16(File& f){int a=f.read(),b=f.read();return a<0||b<0?-1:a|(b<<8);}
@@ -47,92 +43,6 @@ inline bool validate(File& f){
     }else return false;
     yield();
   }
-}
-// AAP1 and AAP2 token grammar is shared by the upload validator and the renderer.
-// op 0 = literals, 1 = solid, 2 = copy the preceding row of this rectangle.
-struct PackedFrame {
-  bool v2=false;
-  unsigned bits=0,reservoir=0,availableBits=0;
-  unsigned left=0,op=0,value=0,entries=0;
-  int x=0,y=0,w=0,h=0,delayMs=0;
-  template<class Read> static int le(Read& read){
-    int lo=read(),hi=read();return lo<0||hi<0?-1:lo|(hi<<8);
-  }
-  template<class Read> int begin(Read& read,int width,int height,bool first,uint16_t* pal){
-    delayMs=le(read);
-    if(!delayMs)return 0;
-    if(delayMs<20||delayMs>60000)return -1;
-    x=read();y=read();w=read();h=read();
-    int n=le(read);
-    if(x<0||y<0||w<1||h<1||x+w>width||y+h>height||n<0||n>256)return -1;
-    if(first&&(w!=width||h!=height||!n))return -1;
-    if(n)entries=unsigned(n);
-    for(int i=0;i<n;++i){
-      int v=le(read);if(v<0)return -1;
-      if(pal)pal[i]=uint16_t(v);
-    }
-    bits=1;while((1u<<bits)<entries)++bits;
-    left=0;return 1;
-  }
-  template<class Read> bool line(Read& read,int rowNum,uint8_t* row){
-    int pos=0;
-    while(pos<w){
-      if(!left){
-        int tag=read();if(tag<0||(!v2&&tag>=192))return false;
-        op=unsigned(tag)>>6;
-        if(op==3){reservoir=availableBits=0;}
-        int n=(tag&63)+1;
-        if(n==64)n=le(read);
-        if(n<=0||n>(h-rowNum)*w-pos||(op==2&&!rowNum))return false;
-        left=unsigned(n);
-        if(op==1){value=unsigned(read());if(value>=entries)return false;}
-      }
-      const unsigned take=std::min(left,unsigned(w-pos));
-      if(op==0){
-        for(unsigned j=0;j<take;++j){
-          unsigned v=unsigned(read());if(v>=entries)return false;
-          if(row)row[pos+j]=uint8_t(v);
-        }
-      }else if(op==3){
-        // AAP2 literal indices, low bits first. Tokens may span rows.
-        for(unsigned j=0;j<take;++j){
-          if(availableBits<bits){
-            int b=read();if(b<0)return false;
-            reservoir|=unsigned(b)<<availableBits;availableBits+=8;
-          }
-          unsigned v=reservoir&((1u<<bits)-1);
-          reservoir>>=bits;availableBits-=bits;
-          if(v>=entries)return false;
-          if(row)row[pos+j]=uint8_t(v);
-        }
-      }else if(op==1&&row)memset(row+pos,value,take);
-      // op 2 retains the indices already in row[].
-      pos+=int(take);left-=take;
-    }
-    return true;
-  }
-};
-inline bool validatePacked(File& f){
-  uint8_t buf[256];size_t at=0,used=0;
-  auto read=[&]()->int{
-    if(at==used){int n=f.read(buf,sizeof buf);if(n<=0)return -1;at=0;used=size_t(n);}
-    return buf[at++];
-  };
-  if(read()!='A'||read()!='A'||read()!='P')return false;
-  int version=read();if(version!='1'&&version!='2')return false;
-  int w=read(),h=read();if(w<1||w>240||h<1||h>240)return false;
-  PackedFrame frame;frame.v2=version=='2';
-  uint32_t start=millis();
-  for(unsigned n=0;n<=400;++n){
-    int result=frame.begin(read,w,h,n==0,nullptr);
-    if(!result)return n>=2&&at==used&&f.position()==f.size();
-    if(result<0||n==400)return false;
-    for(int i=0;i<frame.h;++i){
-      if(!frame.line(read,i,nullptr))return false;
-      if((i&31)==0){yield();if(millis()-start>8000u)return false;}
-    }
-  }
-  return false;
 }
 class Player {
   struct Work {
@@ -207,37 +117,6 @@ class Player {
   }
   bool skipBlocks(){for(;;){int n=byte();if(n<0)return false;if(!n)return true;if(!skipBytes(n))return false;yield();}}
   bool readPalette(uint16_t* p,unsigned n){for(unsigned i=0;i<n;++i){int r=byte(),g=byte(),b=byte();if(r<0||g<0||b<0)return false;p[i]=__builtin_bswap16(uint16_t(((r&248)<<8)|((g&252)<<3)|(b>>3)));}return true;}
-  PackedFrame delta;
-  bool packed=false;
-  bool packedHeader(){
-    if(!file.seek(0))return false;
-    cursor=available=0;
-    if(byte()!='A'||byte()!='A'||byte()!='P')return false;
-    int version=byte();if(version!='1'&&version!='2')return false;
-    delta.v2=version=='2';
-    width=byte();height=byte();
-    if(width<1||height<1||width>240||height>240)return false;
-    ox=(240-width)/2;oy=(240-height)/2;
-    firstFrame=true;inside=false;transparent=-1;interlace=false;
-    return true;
-  }
-  bool packedStart(){
-    auto read=[this](){return byte();};
-    int result=delta.begin(read,width,height,firstFrame,global);
-    if(!result){
-      if(firstFrame||!packedHeader())return false;
-      result=delta.begin(read,width,height,true,global);
-    }
-    if(result!=1)return false;
-    x=delta.x;y=delta.y;w=delta.w;h=delta.h;delayMs=unsigned(delta.delayMs);
-    py=0;pixelCount=0;firstFrame=false;inside=true;return true;
-  }
-  bool packedLine(){
-    auto read=[this](){return byte();};
-    if(!delta.line(read,py,row))return false;
-    for(int i=0;i<w;++i)scan[i]=global[row[i]];
-    return true;
-  }
   bool restart(Adafruit_ST7789& t,bool newPlayback=false){
     if(!file.seek(0))return false;
     cursor=available=0;
@@ -384,46 +263,28 @@ class Player {
     }
     return true;
   }
-  // Experimental, session-only. The first transfer uses the core driver
+  // Opaque GIF rows only. The first transfer uses the core driver
   // to establish the correct FIFO length. Never leave HSPI busy on exit.
-  static constexpr unsigned BURST_PIXELS=32;
-  static constexpr unsigned BURST_LENGTH=BURST_PIXELS*16u-1u;
-  static_assert(BURST_LENGTH==511u && BURST_LENGTH<=SPIMMOSI,"RGB565 FIFO length");
-  static inline void drainPanel(){while(SPI1CMD & SPIBUSY){}}
-  bool overlapRow(Adafruit_ST7789& t,bool& streamWindow){
+  bool overlapRows(Adafruit_ST7789& t,bool& streamWindow,unsigned rows){
     if(!streamWindow){
       t.setAddrWindow(ox+x,oy+y+py,w,h-py);
       streamWindow=true;
     }
     const uint32_t started=micros();
     uint32_t decodingTime=0;
-    unsigned remaining=unsigned(w);
-    bool primed=false;
+    unsigned remaining=unsigned(w)*rows;
+    aap_spi::WireStream bus;
     while(remaining){
-      const unsigned take=std::min(remaining,unsigned(BURST_PIXELS));
+      const unsigned take=std::min(remaining,unsigned(aap_spi::BURST_PIXELS));
       const uint32_t begin=micros();
       const bool valid=decodeRow<true>(take);
       decodingTime+=micros()-begin;
-      drainPanel();
-      if(!valid)return false;
-      if(!primed||take!=BURST_PIXELS){
-        aap_spi::writeWire(scan,take);
-        primed=((SPI1U1>>SPILMOSI)&SPIMMOSI)==BURST_LENGTH;
-      }else{
-        volatile uint32_t* fifo=&SPI1W0;
-        for(unsigned i=0;i<BURST_PIXELS/2u;++i){
-          uint32_t v;
-          memcpy(&v,scan+2*i,sizeof v);
-          fifo[i]=v;
-        }
-        __sync_synchronize();
-        SPI1CMD|=SPIBUSY;
-        frameOverlap=true;
-      }
+      if(!valid){bus.drain();return false;}
+      if(bus.send(scan,take))frameOverlap=true;
       remaining-=take;
     }
-    drainPanel();
-    ++py;decodeUs+=decodingTime;drawUs+=micros()-started-decodingTime;
+    bus.drain();
+    py+=int(rows);decodeUs+=decodingTime;drawUs+=micros()-started-decodingTime;
     return true;
   }
   void drawRow(Adafruit_ST7789& t,bool& streamWindow){
@@ -466,21 +327,19 @@ public:
   }
   bool active()const{return bool(file);}
   bool wideDictionary()const{return work&&bool(work->wide);}
-  bool isV2()const{return delta.v2;}
-  bool isPacked()const{return active()&&packed;}
   bool decoding()const{return inside;}
   void stop(){file.close();work.reset();slot=0;inside=false;}
   uint32_t failedHeap=0;
   bool memoryBlocked=false;
-  bool overlapEnabled=false,frameOverlap=false,lastOverlap=false;
+  bool groupRows=true,frameOverlap=false,lastOverlap=false;
   bool start(Adafruit_ST7789& t,int s){
     memoryBlocked=false;lastOverlap=false;
     stop();error="";
     heapBefore=ESP.getFreeHeap();blockBefore=ESP.getMaxFreeBlockSize();heapAfter=heapBefore;blockAfter=blockBefore;
-    const String filename=path(s);packed=filename.endsWith(".aap");
+    const String filename=path(s);
     file=LittleFS.open(filename,"r");
     if(!file){stop();error="Bad GIF";return false;}
-    if(!packed){
+    {
       // Split the LZW dictionary into 6/4/4 KiB blocks rather than require
       // one contiguous 14 KiB block (often impossible after web requests).
       if(ESP.getFreeHeap()<Work::BYTES+HEAP_RESERVE+256u||ESP.getMaxFreeBlockSize()<6144u){
@@ -497,8 +356,7 @@ public:
     }
     heapAfter=ESP.getFreeHeap();blockAfter=ESP.getMaxFreeBlockSize();
     if(heapAfter<HEAP_RESERVE||blockAfter<BLOCK_RESERVE){memoryBlocked=true;stop();error="GIF memory reserve";return false;}
-    if(packed){if(!packedHeader()){stop();error="Bad AAP";return false;}t.fillScreen(0);}
-    else if(!restart(t,true)){stop();error="Bad GIF";return false;}
+    if(!restart(t,true)){stop();error="Bad GIF";return false;}
     framesPlayed=lateFrames=lastDecodeMs=lastPeriodMs=lastTargetMs=lastFramePixels=lastFrameDone=0;
     slot=s;due=millis();statsStart=due;lastReadUs=lastReadCalls=lastExpandUs=lastDrawUs=lastDecodeUs=0;lastHeapCheck=due;return true;
   }
@@ -512,7 +370,7 @@ public:
       }
     }
     if(!inside&&int32_t(millis()-due)<0)return true;
-    if(!inside){frameOverlap=false;lastExpandAccum=readUs=readCalls=drawUs=decodeUs=0;frameStarted=millis();if(!(packed?packedStart():startFrame(t))){stop();error="Invalid GIF blocks";return false;}}
+    if(!inside){frameOverlap=false;lastExpandAccum=readUs=readCalls=drawUs=decodeUs=0;frameStarted=millis();if(!startFrame(t)){stop();error="Invalid GIF blocks";return false;}}
     if(!inside)return true;
     // Yield to the main loop in bounded slices, not after every row and
     // not after every pixel's millis() call.
@@ -521,20 +379,24 @@ public:
     t.startWrite();
     do{
       const uint32_t rowStart=micros(),ioBefore=readUs;
-      if(overlapEnabled&&!packed&&!interlace&&transparent<0&&w>=96){
+      unsigned rows=1;
+      if(aap_spi::overlapEnabled&&!interlace&&transparent<0&&w>=96){
         const uint32_t before=decodeUs;
-        if(!overlapRow(t,streamWindow)){t.endWrite();stop();error="Invalid GIF pixels";return false;}
+        // Non-interlaced opaque pixels form one continuous RAMWR stream.
+        // Four 240-pixel rows fit exactly 30 FIFO transfers. No extra RAM.
+        if(groupRows)rows=std::min(4u,unsigned(h-py));
+        if(!overlapRows(t,streamWindow,rows)){t.endWrite();stop();error="Invalid GIF pixels";return false;}
         lastExpandAccum+=(decodeUs-before)-(readUs-ioBefore);
       }else{
-        if(!(packed ? packedLine() : (transparent<0 ? decodeRow<true>() : decodeRow<false>()))){t.endWrite();stop();error="Invalid GIF pixels";return false;}
+        if(!((transparent<0 ? decodeRow<true>() : decodeRow<false>()))){t.endWrite();stop();error="Invalid GIF pixels";return false;}
         const uint32_t decoded=micros();decodeUs+=decoded-rowStart;
         lastExpandAccum+=(decoded-rowStart)-(readUs-ioBefore);
         drawRow(t,streamWindow);drawUs+=micros()-decoded;
       }
-      pixelCount+=uint32_t(w);
+      pixelCount+=uint32_t(w)*rows;
       if(pixelCount==uint32_t(w)*h){
         t.endWrite();
-        if(!packed&&(pixel()!=-2||!skipBytes(blockLeft)||!skipBlocks())){stop();error="Invalid GIF end";return false;}
+        if((pixel()!=-2||!skipBytes(blockLeft)||!skipBlocks())){stop();error="Invalid GIF end";return false;}
         lastOverlap=frameOverlap;lastDrawUs=drawUs;lastDecodeUs=decodeUs;
         lastReadUs=readUs;lastReadCalls=readCalls;lastExpandUs=lastExpandAccum;
         prevX=x;prevY=y;prevW=w;prevH=h;prevDispose=dispose;

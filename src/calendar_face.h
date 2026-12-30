@@ -112,6 +112,7 @@ struct WeatherText {
 inline void drawWeatherLine(Adafruit_ST7789& t,const WeatherText& line,int x,int y,uint16_t color){
   if(line.width<=0||line.width>81)return;
   uint16_t scan[81];
+  aap_spi::NativeStream stream;
   t.startWrite();t.setAddrWindow(x,y,line.width,16);
   for(int row=0;row<16;++row){
     int pos=0;
@@ -122,9 +123,9 @@ inline void drawWeatherLine(Adafruit_ST7789& t,const WeatherText& line,int x,int
         scan[pos++]=glow(k&1?v&15:v>>4,color);
       }
     }
-    aap_spi::writeRGB565(scan,line.width);
+    stream.append(scan,line.width);
   }
-  t.endWrite();
+  stream.finish();t.endWrite();
 }
 inline void weatherText(Adafruit_ST7789& t,int x,int y,const char* text,uint16_t color,int limit=57){
   WeatherText line;while(*text){if(!line.add(weatherGlyph(nextChar(text)),limit))break;}
@@ -340,6 +341,7 @@ class CalendarFace {
     }
     const int w=x1-x0+1,h=y1-y0+1;
     dialPixels+=uint32_t(w)*h;
+    aap_spi::NativeStream stream;
     t.startWrite();t.setAddrWindow(82+x0,66+y0,w,h);
     for(int y=y0;y<=y1;++y){
       for(int x=x0;x<=x1;++x){
@@ -358,9 +360,9 @@ class CalendarFace {
           if(a)scan[x]=ink(a);
         }
       }
-      aap_spi::writeRGB565(scan+x0,w);
+      stream.append(scan+x0,w);
     }
-    t.endWrite();
+    stream.finish();t.endWrite();
   }
 public:
   uint32_t pixelsSent() const{return dialPixels;}

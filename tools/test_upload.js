@@ -4,10 +4,10 @@ if(!global.crypto)global.crypto=require("node:crypto").webcrypto;
 eval(fs.readFileSync(path.join(__dirname,"../src/gif_browser.h"),"utf8").split('R"AAPJS(')[1].split(')AAPJS"')[0]);
 const api=window.AAPGif;
 (async()=>{
- const options={gif:{size:101},packed:{size:70}};
- assert.equal(api.choose(null,options,101,"gif").name,"GIF delta");
- assert.equal(api.choose(null,options,100,"gif"),null);
- assert.equal(api.choose({size:80},options,101,"gif").name,"GIF original");
+ const options={gif:{size:101}};
+ assert.equal(api.choose(null,options,101).name,"GIF delta");
+ assert.equal(api.choose(null,options,100),null);
+ assert.equal(api.choose({size:80},options,101).name,"GIF original");
  for(const size of [1,16384,16385,219.5*1024,800*1024]){
   const bytes=Buffer.alloc(size);for(let i=0;i<size;i++)bytes[i]=i%251;
   let received=0,id,requests=0;

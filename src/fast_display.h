@@ -11,14 +11,51 @@ namespace aap_spi {
 inline void writeWire(const uint16_t* alignedWire,size_t pixels){
   if(pixels)SPI.writeBytes(reinterpret_cast<const uint8_t*>(alignedWire),uint32_t(pixels)*2u);
 }
-inline void writeRGB565(const uint16_t* native,size_t pixels){
-  alignas(4) uint16_t wire[64]{};
-  while(pixels){
-    const size_t n=std::min(pixels,size_t(64));
-    for(size_t i=0;i<n;++i)wire[i]=__builtin_bswap16(native[i]);
-    writeWire(wire,n);native+=n;pixels-=n;
+// One RAMWR window per stream. Prime with the core driver before overlap.
+static bool overlapEnabled=true;
+  constexpr unsigned BURST_PIXELS=32;
+  constexpr unsigned BURST_LENGTH=BURST_PIXELS*16u-1u;
+  static_assert(BURST_LENGTH==511u && BURST_LENGTH<=SPIMMOSI,"RGB565 FIFO length");
+class WireStream {
+  bool primed=false;
+public:
+  static inline void drain(){while(SPI1CMD & SPIBUSY){}}
+  inline bool send(const uint16_t* data,unsigned count){
+    drain();
+    if(!overlapEnabled||!primed||count!=BURST_PIXELS){
+      writeWire(data,count);
+      primed=count==BURST_PIXELS&&((SPI1U1>>SPILMOSI)&SPIMMOSI)==BURST_LENGTH;
+      return false;
+    }
+    volatile uint32_t* fifo=&SPI1W0;
+    for(unsigned i=0;i<BURST_PIXELS/2u;++i){
+      uint32_t v;
+      memcpy(&v,data+2*i,sizeof v);
+      fifo[i]=v;
+    }
+    __sync_synchronize();
+    SPI1CMD|=SPIBUSY;
+    return true;
   }
-}
+};
+class NativeStream {
+  WireStream bus;
+  alignas(4) uint16_t wire[BURST_PIXELS]{};
+  unsigned used=0;
+public:
+  void append(const uint16_t* native,unsigned count){
+    while(count){
+      const unsigned take=std::min(count,BURST_PIXELS-used);
+      for(unsigned i=0;i<take;++i)wire[used+i]=__builtin_bswap16(native[i]);
+      used+=take;native+=take;count-=take;
+      if(used==BURST_PIXELS){bus.send(wire,used);used=0;}
+    }
+  }
+  void finish(){
+    if(used){bus.send(wire,used);used=0;}
+    bus.drain();
+  }
+};
 inline void writeSolid(uint16_t color,uint32_t pixels){
   alignas(4) uint16_t wire[128];
   const uint16_t swapped=__builtin_bswap16(color);

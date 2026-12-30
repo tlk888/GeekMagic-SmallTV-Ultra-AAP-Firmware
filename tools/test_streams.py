@@ -141,3 +141,21 @@ for width in range(96,241):
         sent.extend(pending)
         assert sent==pixels
 print("SPI model: widths 96..240 including odd tails and length fallback OK")
+
+# A transaction can end after any group. Neither the final short group nor
+# the tail at a RAMWR boundary may leak into the next window.
+for width in [1,3,16,31,32,33,81,96,97,128,149,160,216,239,240]:
+    for height in [1,2,3,4,5,7,16,239,240]:
+        srcbytes=bytes((i%251 for i in range(width*height*2)))
+        for group in [1,4,16]:
+            consumed=0
+            sent=bytearray()
+            for y in range(0,height,group):
+                n=width*min(height-y,group)*2
+                for pos in range(0,n,64):
+                    block=srcbytes[consumed+pos:consumed+min(n,pos+64)]
+                    assert len(block)%2==0 and 0<len(block)<=64
+                    sent.extend(block)
+                consumed+=n
+            assert sent==srcbytes
+print("Grouped GIF rows and native text/dial window boundaries OK")

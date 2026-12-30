@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.24 (candidate)
+
+- GIF-only playback and export. Existing obsolete files remain available for manual download or deletion.
+- Shared SPI burst writer for clock, weather labels and opaque GIFs. Up to four GIF rows per batch with 32 pixels per full transfer. Select synchronous or single-row operation at /gif-cpu.
+
 ## 0.4.23
 
 - Session-only opt-in SPI overlap for opaque, non-interlaced GIF rows at least 96 pixels wide. Use /gif-cpu to test. Normal 160 MHz or a reboot restores synchronous SPI. Tested on one 240 x 240 GIF at 160 MHz.

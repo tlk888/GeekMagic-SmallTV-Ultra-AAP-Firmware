@@ -2,14 +2,14 @@
 
 Unofficial firmware for the ESP-12F SmallTV Ultra with 4 MiB flash and a 240 x 240 ST7789 display. Check your board layout and recovery options before installing.
 
-**0.4.23** adds optional SPI overlap for GIF playback. Enable it at /gif-cpu. A reboot restores synchronous output.
+**0.4.24** is a test build. Hardware validation is pending. Use /gif-cpu to compare the default four-row mode with single-row overlap and synchronous output.
 
 ## Features
 
 - Analog calendar clock, day and month progress, NTP and weather.
 - Local web controls, brightness and automatic screen carousel.
 - Animated GIF and WebP import with browser-side cropping, scaling and palette reduction.
-- Up to 16 animation slots subject to available LittleFS storage. GIF is the default. AAP1 playback and experimental AAP2 encoding are supported.
+- Up to 16 animation slots subject to available LittleFS storage. GIF is the only playback format. Old files can be downloaded or removed manually.
 - Firmware-only OTA and recovery mode. No computer needed for playback.
 
 ## Build
@@ -36,7 +36,7 @@ Use Node.js 20+ and Python. These tests do not require a device.
 
     python tools/pack_web.py
     node tools/test_upload.js
-    node tools/test_aap.js
+    node tools/test_gif_only.js
     python tools/test_streams.py
 
 ## Hardware and third-party components

@@ -15,7 +15,7 @@
 
 #include "extra_screens.h"
 
-#define AAP_VERSION "0.4.23"
+#define AAP_VERSION "0.4.24"
 
 namespace {
 constexpr char PRODUCT[] = "GeekMagic SmallTV Ultra AAP Custom Firmware";
@@ -534,11 +534,11 @@ public:
 WebPage webPage;
 bool pagesInFlight(){return webPage.busy();}
 void cpuForm(WebPage& page){
-  page+=F("<h2>GIF performance</h2><form action='/gif-cpu' method='post'><input type='hidden' name='csrf' value='");
+  page+=F("<h2>Display performance</h2><form action='/gif-cpu' method='post'><input type='hidden' name='csrf' value='");
   page+=csrfToken;
   page+=F("'><p>Decoding CPU: ");page+=gifTurbo?"160 MHz requested":"80 MHz";
-  if(player.overlapEnabled)page+=F(" / SPI overlap enabled");
-  page+=F("</p><small>Automatic 160 MHz during GIF decoding after reboot. 160 MHz may increase heat and power use.</small><button name='mhz' value='80'>Use 80 MHz</button><button name='mhz' value='160'>Use 160 MHz for GIF</button><button name='mhz' value='overlap'>Test 160 MHz + SPI overlap (until reboot)</button></form>");
+  if(aap_spi::overlapEnabled)page+=(player.groupRows?F(" / SPI x4"):F(" / SPI x1"));
+  page+=F("</p><small>SPI overlap also applies to the clock and weather text. GIF grouping only affects GIF. Defaults return on reboot. 160 MHz may increase heat and power use.</small><button name='mhz' value='80'>Use 80 MHz</button><button name='mhz' value='160'>160 MHz (synchronous)</button><button name='mhz' value='overlap'>160 MHz + SPI x1</button><button name='mhz' value='group'>160 MHz + SPI x4 (default)</button></form>");
 }
 void quickGif(){
   if(!auth())return;
@@ -832,7 +832,8 @@ void status() {
   json+=F(",\"gif_cpu_mhz\":");json+=gifCpuMHz;
   json+=F(",\"gif_draw_us\":");json+=player.lastDrawUs;
   json+=F(",\"gif_wide_dictionary\":");json+=player.wideDictionary()?"true":"false";
-  json+=F(",\"animation_format\":");json+=player.isPacked()?(player.isV2()?"\"AAP2\"":"\"AAP1\""):player.active()?"\"GIF\"":"null";
+  json+=F(",\"animation_format\":");json+=player.active()?"\"GIF\"":"null";
+  json+=F(",\"gif_spi_rows\":");json+=unsigned(aap_spi::overlapEnabled?(player.groupRows?4:1):0);
   json+=F(",\"gif_pipelined\":");json+=player.active()&&player.lastOverlap?"true":"false";
   json+=F(",\"gif_lzw_io_us\":");json+=player.lastDecodeUs;
   json+=F(",\"gif_flash_us\":");json+=player.lastReadUs;
@@ -927,8 +928,8 @@ void setup() {
     if(maintenance()){unavailable();return;}
     if(server.arg("csrf")!=csrfToken){server.send(403,"text/plain","Session expired");return;}
     const String mhz=server.arg("mhz");
-    if(mhz!="80"&&mhz!="160"&&mhz!="overlap"){server.send(400,"text/plain","Invalid frequency");return;}
-    player.overlapEnabled=mhz=="overlap";gifTurbo=mhz!="80";gifCpuMHz=0;resetSlides();
+    if(mhz!="80"&&mhz!="160"&&mhz!="overlap"&&mhz!="group"){server.send(400,"text/plain","Invalid frequency");return;}
+    player.groupRows=mhz=="group";aap_spi::overlapEnabled=mhz=="overlap"||player.groupRows;gifTurbo=mhz!="80";gifCpuMHz=0;resetSlides();
     quickGif();
   });
   server.on("/update",HTTP_GET,updatePage);
@@ -1029,7 +1030,10 @@ void loop() {
     tft.init(240,240,SPI_MODE3);tft.setRotation(TFT_ROTATION);tft.invertDisplay(true);tft.setTextWrap(false);
     analogWriteRange(1023);analogWriteFreq(22000);applyBrightness();graphicsReady=true;
     LittleFS.setConfig(LittleFSConfig(false));fsReady=LittleFS.begin();
-    if(fsReady)LittleFS.remove("/aap-upload.tmp");
+    if(fsReady){
+      LittleFS.remove("/aap-upload.tmp");
+      if(albumConfig.slot&&!aap_gif::exists(albumConfig.slot))albumConfig.slot=0;
+    }
     currentPage="";
   }
   if(connected&&clockSyncPending){syncClock();clockSyncPending=false;}
