@@ -1,36 +1,51 @@
-# GeekMagic SmallTV Ultra AAP Custom Firmware
+# GeekMagic SmallTV Ultra · AAP Firmware
 
-Unofficial firmware for the ESP-12F SmallTV Ultra with 4 MiB flash and a 240 x 240 ST7789 display. Check your board layout and recovery options before installing.
+**v0.4.33** · [Русский](README.ru.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
-## 0.4.27
+A desktop clock, weather display and animated GIF player for the ESP-12F SmallTV Ultra. Set up the display from a phone or computer on your LAN. Playback runs on the device.
 
-GIF reads use a fixed 1 KiB buffer. LZW 3 remains the default. When playback resumes with a compact dictionary, the player retries the wide dictionary between frames every three seconds if memory permits and the HTTP queue is idle. Check gif_promotions, gif_wide_dictionary and gif_lzw_short at /status.json. HTTP responses release their body after the last copied write while the socket waits for acknowledgement. Control release: 0.4.24.
+| Clock / Часы | Forecast / Прогноз | System / Система |
+|:---:|:---:|:---:|
+| ![Clock](docs/screens/clock.png) | ![Forecast](docs/screens/forecast.png) | ![System](docs/screens/system.png) |
 
-## Features
+*240 × 240 renders from the firmware drawing code with sample data. The physical display may differ.*
 
-- Analog calendar clock, day and month progress, NTP and weather.
-- Local web controls, brightness and automatic screen carousel.
-- Animated GIF and WebP import with browser-side cropping, scaling and palette reduction.
-- Up to 16 animation slots subject to available LittleFS storage. GIF is the only playback format. Old files can be downloaded or removed manually.
-- Firmware-only OTA and recovery mode. No computer needed for playback.
+## Choose what plays
 
-## Build
+| Screen | What you get |
+|---|---|
+| Calendar clock | Roman numerals, digital time, current weather, week and month progress |
+| Forecast | Hourly temperature and precipitation, five-day outlook, sunrise and sunset |
+| GIF album | Up to 16 slots, limited by storage. Pick one slot or play the list in order |
+| Auto carousel | Selected screens and one full pass through all occupied GIF slots |
 
-Use Python 3.10 or later with venv and an internet connection for the first build. Run from the repository root in PowerShell.
+In **GIF & carousel**, choose **Playlist (slot order)**. With two GIFs selected for playback, a full cycle can be clock → forecast → GIF 1 → GIF 2 → clock. **Seconds per GIF** controls each file. **Seconds per screen** controls the other screens and a fixed GIF slot.
 
-    python .\tools\build_aap.py
+## Before installing
 
-The script generates the browser assets, creates a virtual environment and installs PlatformIO. It checks firmware length, entry point, CRC and gzip round-trip before exporting BIN, BIN.GZ and SHA-256 files to dist/. It does not flash a device.
+Check the hardware first. This build targets an ESP8266 ESP-12F, 4 MiB flash and a 240 × 240 ST7789. Other SmallTV models may use incompatible hardware. Keep a working backup and a recovery plan. These instructions cover **existing AAP installations**. Compatibility with a factory updater is unverified. A failed boot may require serial recovery.
 
-The first build creates **include/aap_device.h** with a random password. Preserve this private file for subsequent builds. The web username is **aap**. The device uses the same password for web access, setup AP and recovery OTA. Keep firmware binaries private since they contain the password. Use only a trusted LAN. HTTP Basic authentication does not encrypt traffic.
+### Public OTA files
 
-## Updating an existing AAP installation
+Use only files ending in **-public.bin.gz** or **-public.bin** from a matching release. Check the SHA-256 digest before flashing. The compressed file is smaller. Open \`/update\` on your device, upload one firmware file on stable power and verify \`/v.json\` after reboot. Never upload a filesystem image. In 0.4.33, opening the update page pauses playback for up to five minutes. Use the resume button to leave early.
 
-Keep a known working image and its password. Use stable power. Open /update on the device, select the newly validated .bin.gz with a compatible AAP updater, and wait for confirmation. Never select a filesystem image. Verify /v.json after reboot. Stock firmware compatibility is not guaranteed. If the device can no longer boot or reach Wi-Fi, serial recovery may be necessary.
+The public variant creates a device-specific password on its first start and displays it for 30 seconds. Save it. The username is **aap**. A public build uses its own password even when replacing a private build. The setup access point shows the password on the display. Keep the device on a trusted LAN. HTTP does not encrypt credentials.
 
-## Animation checks
+### Build from source
 
-Open /album after a full refresh. Select an empty slot. The browser sends 16 KiB parts and confirms the final save separately. Initialization erases the filesystem. Use /status.json to compare animation_format, gif_avg_fps, gif_period_ms, gif_wide_dictionary, free_heap and gif_failures. Start with the same GIF and 240 px for a fair comparison. Try 216 px if needed. Frame rate depends on the source.
+Run from the root with Python 3.10+ and internet access on first use.
+
+~~~powershell
+python .\tools\build_aap.py
+~~~
+
+This builds a private image in \`dist/\`. Preserve \`include/aap_device.h\` for later builds. **Never share personal firmware files.** They include your password. For a distributable image, run \`python .\tools\build_aap.py --public\`. Only the separate \`dist/public/\` outputs are intended for releases. Neither command uploads to a device.
+
+## Animation and diagnostics
+
+Import an animated GIF or WebP in \`/album\`. Resize or crop in the browser. The device stores GIFs. Initializing LittleFS erases existing album files. Start with 240 px and reduce the size if needed.
+
+Automatic decoding uses up to 160 MHz and SPI at 40 MHz. Single-pass LZW, FIFO bursts and deadline scheduling are automatic. Actual FPS depends on the source timing and frame complexity. Use \`/perf.json\` for timing and transitions, \`/status.json\` for memory, Wi-Fi and playback errors.
 
 ## Host checks
 

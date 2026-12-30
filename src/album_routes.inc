@@ -72,7 +72,7 @@ void albumPage(){
   if(fsReady)for(unsigned i=1;i<=aap_gif::SLOTS;++i)if(present[i]){p+=F("<option value='");p+=String(i);p+="'";if(albumConfig.slot==i)p+=F(" selected");p+=F(">Slot ");p+=String(i);p+=F("</option>");}
   p+=F("</select></label><label>Seconds per GIF (5–120)<input name='gifSeconds' type='number' min='5' max='120' value='");p+=String(albumConfig.gifSeconds);
   p+=F("'></label><label>Seconds per screen (5–120)<input name='slideSeconds' type='number' min='5' max='120' value='");p+=String(albumConfig.slideSeconds);
-  p+=F("'></label><strong>Carousel screens</strong>");
+  p+=F("'></label><p>Auto carousel plays every GIF in slot order before returning to the other screens. Seconds per GIF applies to the playlist. Seconds per screen applies to other screens and a fixed GIF slot.</p><strong>Carousel screens</strong>");
   const char* names[]={"Calendar clock","Weather forecast","","GIF playlist"};
   for(unsigned i=0;i<4;++i){if(!(CAROUSEL_MASK&(1u<<i)))continue;p+=F("<label><input type='checkbox' name='s");p+=String(i);p+=F("' value='1'");if(albumConfig.mask&(1u<<i))p+=F(" checked");p+='>';p+=names[i];p+=F("</label>");}
   p+=F("<button>Save playback settings</button></form><p><a href='/'>Choose the active screen</a></p>");

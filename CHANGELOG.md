@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.33
+
+Public distribution builds support a device-generated password. Private builds keep the existing header.
+
+Auto carousel plays all occupied GIF slots once in ascending order before returning to other screens. Seconds per GIF controls each playlist item. Seconds per screen controls the other screens and a fixed GIF selection. A GIF-only carousel loops continuously.
+
+## 0.4.32
+
+The dial, streamed text and large solid fills on all screens use the shared FIFO 16 path for full bursts. GIF acceleration is automatic. CPU speed rises to 160 MHz during decoding and returns to the previous speed afterwards. Eligible opaque frames use grouped SPI transfers, single-pass LZW with the wide dictionary, and unrolled FIFO writes. The compact dictionary remains available under memory pressure. Deadline scheduling and album transition optimizations are enabled at startup. The old /gif-cpu bookmark opens the dashboard. Use /perf.json and /status.json for diagnostics.
+
+## 0.4.31 (experimental)
+
+Automatic GIF rotation finishes the current frame, looks up the next slot in advance and reuses decoder buffers. Full-screen opaque first frames replace the previous image without clearing the display. /perf.json reports changes, gap_ms and max_gap_ms between completed frames across file changes, including the first frame of the new file.
+
+## 0.4.30 (experimental)
+
+Compare Single-pass + FIFO 16 (0.4.29) with Test FIFO 16 + deadline at /gif-cpu on the same animation. The test yields instead of sleeping during the last millisecond before a frame or when overdue. It preserves the GIF delay and continues to service HTTP. Check deadline and fifo16 in /perf.json. Reboot restores the original defaults.
+
+## 0.4.29 (experimental)
+
+Select Test single-pass + FIFO 16 under /gif-cpu. Compare against Single-pass LZW (0.4.28) on the same GIF. The optional path unrolls 16 FIFO writes for aligned full bursts only. Boot settings and SPI clock are unchanged. /perf.json reports fifo16 (requested), wifi_at_ms, sync_start_ms and ntp_at_ms (first events since boot, zero if pending) and observed wifi_drops.
+
+## 0.4.28 (experimental)
+
+Select Test single-pass LZW at /gif-cpu to try decoding long phrases without retracing their prefixes. Compare gif_single_pass, gif_wide_dictionary, gif_long_phrases and gif_avg_fps on the same animation. LZW 3 remains the boot default.
+
 ## 0.4.27
 
 GIF reads use a fixed 1 KiB buffer. LZW 3 remains the default. When playback resumes with a compact dictionary, the player retries the wide dictionary between frames every three seconds if memory permits and the HTTP queue is idle. Check gif_promotions, gif_wide_dictionary and gif_lzw_short at /status.json. HTTP responses release their body after the last copied write while the socket waits for acknowledgement.

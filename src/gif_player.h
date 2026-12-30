@@ -132,7 +132,14 @@ class Player {
     prevDispose=0;dispose=0;transparent=-1;inside=false;firstFrame=true;delayMs=100;
     // Outside the GIF canvas is cleared on entry only. The first frame
     // decides whether the canvas itself actually needs a background fill.
-    if(newPlayback)t.fillScreen(0);
+    // Keep the previous frame visible. startFrame clears the canvas for
+    // partial or transparent first images. Only erase exposed margins here.
+    if(newPlayback){
+      if(oy)t.fillRect(0,0,240,oy,0);
+      if(oy+height<240)t.fillRect(0,oy+height,240,240-oy-height,0);
+      if(ox)t.fillRect(0,oy,ox,height,0);
+      if(ox+width<240)t.fillRect(ox+width,oy,240-ox-width,height,0);
+    }
     return true;
   }
   unsigned codeMask=0;
@@ -239,7 +246,7 @@ class Player {
     const uint16_t* const lut=palette;
     uint16_t* const parents=work->wide.get();
     uint8_t* const tails=work->suffix.get();
-    const uint8_t* const end=work->stack.get()+4096;
+    uint8_t* const end=work->stack.get()+4096;
     unsigned pos=0;
     while(pos<count){
       if(stackSize){
@@ -263,6 +270,20 @@ class Player {
           else if(parent>endCode&&parent<in&&count-pos>=3){
             head=parents[parent];
             if(head<clearCode){mid=parent;len=3;}
+            else if(extended&&singlePass){
+              // Already visited in and parent. Continue from their ancestor
+              // once, carrying remaining suffix bytes across SPI bursts.
+              uint8_t* out=end;
+              *--out=tails[in];*--out=tails[parent];
+              unsigned child=parent;
+              do{
+                if(head<=endCode||head>=child||out==end-4095)return false;
+                *--out=tails[head];child=head;head=parents[child];
+              }while(head>=clearCode);
+              stackSize=unsigned(end-out);
+              len=1; // emit the literal now, drain suffix before next code
+              ++frameExtended;
+            }
             else if(extended&&count-pos>=4){
               // Cache up to three additional suffixes in one register.
               // Do not touch the output until the full phrase fits.
@@ -358,7 +379,7 @@ class Player {
       if(direct)frameShort=true;
       decodingTime+=micros()-begin;
       if(!valid){bus.drain();return false;}
-      if(bus.send(scan,take))frameOverlap=true;
+      if(fastFifo?bus.send<true>(scan,take):bus.send(scan,take))frameOverlap=true;
       remaining-=take;
     }
     bus.drain();
@@ -398,6 +419,7 @@ public:
   uint32_t framesPlayed=0,lateFrames=0,lastDecodeMs=0,lastPeriodMs=0,lastTargetMs=0,lastFramePixels=0;
   uint32_t lastReadUs=0,lastReadCalls=0,lastExpandUs=0;
   uint32_t drawUs=0,decodeUs=0,lastDrawUs=0,lastDecodeUs=0,statsStart=0;
+  uint32_t lastFrameDoneMs()const{return lastFrameDone;}
   bool dueNow(uint32_t now)const{return inside||int32_t(now-due)>=0;}
   float averageFps()const{
     const uint32_t elapsed=lastFrameDone-statsStart;
@@ -424,19 +446,27 @@ public:
   void stop(){file.close();work.reset();cursor=available=0;slot=0;inside=false;}
   uint32_t failedHeap=0;
   bool memoryBlocked=false;
-  bool extendedLzw=false;
+  static constexpr bool extendedLzw=true;
+  static constexpr bool singlePass=true,fastFifo=true;
   unsigned lastExtended=0;
   unsigned readCapacity()const{return sizeof buffer;}
-  bool shortLzw=true,frameShort=false,lastShort=false;
-  bool groupRows=true,frameOverlap=false,lastOverlap=false;
+  static constexpr bool shortLzw=true;
+  bool frameShort=false,lastShort=false;
+  static constexpr bool groupRows=true;
+  bool frameOverlap=false,lastOverlap=false;
   bool start(Adafruit_ST7789& t,int s){
     lastPromotionCheck=millis();memoryBlocked=false;lastExtended=0;lastOverlap=false;lastShort=false;
-    stop();error="";
+    // Only an uninterrupted album switch may own an existing workspace.
+    // The next image resets all LZW indices before reading any codes.
+    if(active()&&!inside&&work){
+      file.close();cursor=available=0;slot=0;
+    }else stop();
+    error="";
     heapBefore=ESP.getFreeHeap();blockBefore=ESP.getMaxFreeBlockSize();heapAfter=heapBefore;blockAfter=blockBefore;
     const String filename=path(s);
     file=LittleFS.open(filename,"r");
     if(!file){stop();error="Bad GIF";return false;}
-    {
+    if(!work){
       // Split the LZW dictionary into 6/4/4 KiB blocks rather than require
       // one contiguous 14 KiB block (often impossible after web requests).
       if(ESP.getFreeHeap()<Work::BYTES+HEAP_RESERVE+256u||ESP.getMaxFreeBlockSize()<6144u){

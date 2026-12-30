@@ -21,12 +21,14 @@ ROOT = Path(__file__).resolve().parents[1]
 VENV = ROOT / ".venv"
 PYTHON = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 HEADER = ROOT / "include" / "aap_device.h"
-OUTPUT = ROOT / ".pio" / "build" / "aap_ultra" / "firmware.bin"
+PUBLIC = "--public" in sys.argv[1:]
+BUILD = ROOT / ".pio" / ("public-build" if PUBLIC else "build")
+OUTPUT = BUILD / "aap_ultra" / "firmware.bin"
 version_match = re.search(rb'^#define AAP_VERSION "([0-9]+\.[0-9]+\.[0-9]+)"', (ROOT / 'src' / 'main.cpp').read_bytes(), re.M)
 if version_match is None:
     raise RuntimeError("Cannot determine firmware version")
 VERSION = version_match[1].decode('ascii')
-DIST = ROOT / "dist" / f"AAP-{VERSION}.bin"
+DIST = (ROOT / "dist" / "public" / f"AAP-{VERSION}-public.bin" if PUBLIC else ROOT / "dist" / f"AAP-{VERSION}.bin")
 PIO_VERSION = "6.1.19"
 MAX_OTA_IMAGE = 1_044_464
 
@@ -72,15 +74,24 @@ def main() -> None:
     installed = subprocess.run([str(PYTHON), "-c", "import importlib.metadata as m; print(m.version('platformio'))"], capture_output=True, text=True)
     if installed.returncode or installed.stdout.strip() != PIO_VERSION:
         run(str(PYTHON), "-m", "pip", "install", "--disable-pip-version-check", f"platformio=={PIO_VERSION}")
-    if not HEADER.exists():
+    if not PUBLIC and not HEADER.exists():
         HEADER.parent.mkdir(parents=True, exist_ok=True)
         HEADER.write_text(f'#pragma once\nconstexpr char DEVICE_PASSWORD[] = "{secrets.token_hex(7)}";\n', encoding="ascii")
-    if not re.search(rb'^constexpr char DEVICE_PASSWORD\[\] = "[!-~]{8,63}";',HEADER.read_bytes(),re.M):
+    if not PUBLIC and not re.search(rb'^constexpr char DEVICE_PASSWORD\[\] = "[!-~]{8,63}";',HEADER.read_bytes(),re.M):
         raise ValueError("Check local include/aap_device.h password declaration")
     env = os.environ.copy()
     env["PLATFORMIO_CORE_DIR"] = str(ROOT / ".platformio")
+    if PUBLIC:
+        env["PLATFORMIO_BUILD_DIR"] = str(BUILD)
+        env["PLATFORMIO_BUILD_FLAGS"] = "-DAAP_PUBLIC_BUILD=1"
     run(str(PYTHON), "-m", "platformio", "run", "-e", "aap_ultra", env=env)
     data = OUTPUT.read_bytes()
+    if PUBLIC != (b"AAP PUBLIC BUILD" in data):
+        raise ValueError("Unexpected image type")
+    if PUBLIC and HEADER.exists():
+        secret = re.search(rb'DEVICE_PASSWORD\[\]\s*=\s*"([^"]+)"', HEADER.read_bytes())
+        if not secret or secret[1] + b"\0" in data:
+            raise ValueError("Cannot verify isolation of private password")
     validate_image(data)
     DIST.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(OUTPUT, DIST)

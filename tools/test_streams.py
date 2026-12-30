@@ -182,6 +182,23 @@ for bits in range(2,9):
                 raw=rng.randrange(endcode+1,k)
             expected_word=table[raw] if raw<k else table[previous]+table[previous][:1]
             room=32-len(actual)%32
+            if endcode<raw<k and room>=3 and endcode<parents[raw]<raw and parents[parents[raw]]>=alpha:
+                child=parents[raw]
+                head=parents[child]
+                carry=[tails[raw],tails[child]]
+                while head>=alpha:
+                    assert endcode<head<child and len(carry)<4095
+                    carry.append(tails[head])
+                    child=head
+                    head=parents[child]
+                decoded=bytearray([head])
+                space=room-1
+                while carry:
+                    for _ in range(min(space,len(carry))):
+                        decoded.append(carry.pop())
+                    space=32
+                assert decoded==expected_word
+                hits.add(('single',len(decoded)>room))
             longword=None
             if endcode<raw<k and room>=4 and endcode<parents[raw]<raw:
                 child=parents[raw]
@@ -248,3 +265,5 @@ for size in (1,535,536,537,2320,16384):
             body=None
     assert queued==expected and body is None
 print("Extended phrases and HTTP buffer lifetime model OK")
+
+assert {("single",True),("single",False)}<=hits
