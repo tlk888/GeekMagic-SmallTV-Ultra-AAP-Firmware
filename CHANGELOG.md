@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.4.22 (candidate)
+## 0.4.23
+
+- Session-only opt-in SPI overlap for opaque, non-interlaced GIF rows at least 96 pixels wide. Use /gif-cpu to test. Normal 160 MHz or a reboot restores synchronous SPI. Tested on one 240 x 240 GIF at 160 MHz.
+
+## 0.4.22
 
 - GIF output by default, optional 216 px and existing AAP choices.
 - Direct 16-bit LZW parent table when heap permits, with 12-bit fallback. Unchanged SPI output.

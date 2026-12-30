@@ -314,9 +314,9 @@ class Player {
     }
     return -1;
   }
-  template<bool direct> __attribute__((optimize("O3"))) bool decodeRow(){
+  template<bool direct> __attribute__((optimize("O3"))) bool decodeRow(unsigned requested=0){
     unsigned pos=0;
-    const unsigned count=unsigned(w);
+    const unsigned count=requested?requested:unsigned(w);
     const uint8_t* const end=work->stack.get()+4096;
     const uint16_t* const lut=palette;
     while(pos<count){
@@ -384,6 +384,48 @@ class Player {
     }
     return true;
   }
+  // Experimental, session-only. The first transfer uses the core driver
+  // to establish the correct FIFO length. Never leave HSPI busy on exit.
+  static constexpr unsigned BURST_PIXELS=32;
+  static constexpr unsigned BURST_LENGTH=BURST_PIXELS*16u-1u;
+  static_assert(BURST_LENGTH==511u && BURST_LENGTH<=SPIMMOSI,"RGB565 FIFO length");
+  static inline void drainPanel(){while(SPI1CMD & SPIBUSY){}}
+  bool overlapRow(Adafruit_ST7789& t,bool& streamWindow){
+    if(!streamWindow){
+      t.setAddrWindow(ox+x,oy+y+py,w,h-py);
+      streamWindow=true;
+    }
+    const uint32_t started=micros();
+    uint32_t decodingTime=0;
+    unsigned remaining=unsigned(w);
+    bool primed=false;
+    while(remaining){
+      const unsigned take=std::min(remaining,unsigned(BURST_PIXELS));
+      const uint32_t begin=micros();
+      const bool valid=decodeRow<true>(take);
+      decodingTime+=micros()-begin;
+      drainPanel();
+      if(!valid)return false;
+      if(!primed||take!=BURST_PIXELS){
+        aap_spi::writeWire(scan,take);
+        primed=((SPI1U1>>SPILMOSI)&SPIMMOSI)==BURST_LENGTH;
+      }else{
+        volatile uint32_t* fifo=&SPI1W0;
+        for(unsigned i=0;i<BURST_PIXELS/2u;++i){
+          uint32_t v;
+          memcpy(&v,scan+2*i,sizeof v);
+          fifo[i]=v;
+        }
+        __sync_synchronize();
+        SPI1CMD|=SPIBUSY;
+        frameOverlap=true;
+      }
+      remaining-=take;
+    }
+    drainPanel();
+    ++py;decodeUs+=decodingTime;drawUs+=micros()-started-decodingTime;
+    return true;
+  }
   void drawRow(Adafruit_ST7789& t,bool& streamWindow){
     // setAddrWindow leaves DC in data mode. The TFT is on hardware HSPI
     // (the 3-pin Adafruit constructor). Bulk FIFO writes avoid the generic
@@ -430,8 +472,9 @@ public:
   void stop(){file.close();work.reset();slot=0;inside=false;}
   uint32_t failedHeap=0;
   bool memoryBlocked=false;
+  bool overlapEnabled=false,frameOverlap=false,lastOverlap=false;
   bool start(Adafruit_ST7789& t,int s){
-    memoryBlocked=false;
+    memoryBlocked=false;lastOverlap=false;
     stop();error="";
     heapBefore=ESP.getFreeHeap();blockBefore=ESP.getMaxFreeBlockSize();heapAfter=heapBefore;blockAfter=blockBefore;
     const String filename=path(s);packed=filename.endsWith(".aap");
@@ -469,7 +512,7 @@ public:
       }
     }
     if(!inside&&int32_t(millis()-due)<0)return true;
-    if(!inside){lastExpandAccum=readUs=readCalls=drawUs=decodeUs=0;frameStarted=millis();if(!(packed?packedStart():startFrame(t))){stop();error="Invalid GIF blocks";return false;}}
+    if(!inside){frameOverlap=false;lastExpandAccum=readUs=readCalls=drawUs=decodeUs=0;frameStarted=millis();if(!(packed?packedStart():startFrame(t))){stop();error="Invalid GIF blocks";return false;}}
     if(!inside)return true;
     // Yield to the main loop in bounded slices, not after every row and
     // not after every pixel's millis() call.
@@ -478,14 +521,21 @@ public:
     t.startWrite();
     do{
       const uint32_t rowStart=micros(),ioBefore=readUs;
-      if(!(packed ? packedLine() : (transparent<0 ? decodeRow<true>() : decodeRow<false>()))){t.endWrite();stop();error="Invalid GIF pixels";return false;}
-      const uint32_t decoded=micros();decodeUs+=decoded-rowStart;
-      lastExpandAccum+=(decoded-rowStart)-(readUs-ioBefore);
-      drawRow(t,streamWindow);drawUs+=micros()-decoded;pixelCount+=uint32_t(w);
+      if(overlapEnabled&&!packed&&!interlace&&transparent<0&&w>=96){
+        const uint32_t before=decodeUs;
+        if(!overlapRow(t,streamWindow)){t.endWrite();stop();error="Invalid GIF pixels";return false;}
+        lastExpandAccum+=(decodeUs-before)-(readUs-ioBefore);
+      }else{
+        if(!(packed ? packedLine() : (transparent<0 ? decodeRow<true>() : decodeRow<false>()))){t.endWrite();stop();error="Invalid GIF pixels";return false;}
+        const uint32_t decoded=micros();decodeUs+=decoded-rowStart;
+        lastExpandAccum+=(decoded-rowStart)-(readUs-ioBefore);
+        drawRow(t,streamWindow);drawUs+=micros()-decoded;
+      }
+      pixelCount+=uint32_t(w);
       if(pixelCount==uint32_t(w)*h){
         t.endWrite();
         if(!packed&&(pixel()!=-2||!skipBytes(blockLeft)||!skipBlocks())){stop();error="Invalid GIF end";return false;}
-        lastDrawUs=drawUs;lastDecodeUs=decodeUs;
+        lastOverlap=frameOverlap;lastDrawUs=drawUs;lastDecodeUs=decodeUs;
         lastReadUs=readUs;lastReadCalls=readCalls;lastExpandUs=lastExpandAccum;
         prevX=x;prevY=y;prevW=w;prevH=h;prevDispose=dispose;
         const uint32_t done=millis();lastDecodeMs=done-frameStarted;lastTargetMs=delayMs;lastFramePixels=pixelCount;

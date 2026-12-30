@@ -15,7 +15,7 @@
 
 #include "extra_screens.h"
 
-#define AAP_VERSION "0.4.22"
+#define AAP_VERSION "0.4.23"
 
 namespace {
 constexpr char PRODUCT[] = "GeekMagic SmallTV Ultra AAP Custom Firmware";
@@ -537,7 +537,8 @@ void cpuForm(WebPage& page){
   page+=F("<h2>GIF performance</h2><form action='/gif-cpu' method='post'><input type='hidden' name='csrf' value='");
   page+=csrfToken;
   page+=F("'><p>Decoding CPU: ");page+=gifTurbo?"160 MHz requested":"80 MHz";
-  page+=F("</p><small>Automatic 160 MHz during GIF decoding after reboot. 160 MHz may increase heat and power use.</small><button name='mhz' value='80'>Use 80 MHz</button><button name='mhz' value='160'>Use 160 MHz for GIF</button></form>");
+  if(player.overlapEnabled)page+=F(" / SPI overlap enabled");
+  page+=F("</p><small>Automatic 160 MHz during GIF decoding after reboot. 160 MHz may increase heat and power use.</small><button name='mhz' value='80'>Use 80 MHz</button><button name='mhz' value='160'>Use 160 MHz for GIF</button><button name='mhz' value='overlap'>Test 160 MHz + SPI overlap (until reboot)</button></form>");
 }
 void quickGif(){
   if(!auth())return;
@@ -832,7 +833,7 @@ void status() {
   json+=F(",\"gif_draw_us\":");json+=player.lastDrawUs;
   json+=F(",\"gif_wide_dictionary\":");json+=player.wideDictionary()?"true":"false";
   json+=F(",\"animation_format\":");json+=player.isPacked()?(player.isV2()?"\"AAP2\"":"\"AAP1\""):player.active()?"\"GIF\"":"null";
-  json+=F(",\"gif_pipelined\":");json+="false";
+  json+=F(",\"gif_pipelined\":");json+=player.active()&&player.lastOverlap?"true":"false";
   json+=F(",\"gif_lzw_io_us\":");json+=player.lastDecodeUs;
   json+=F(",\"gif_flash_us\":");json+=player.lastReadUs;
   json+=F(",\"gif_flash_reads\":");json+=player.lastReadCalls;
@@ -926,8 +927,8 @@ void setup() {
     if(maintenance()){unavailable();return;}
     if(server.arg("csrf")!=csrfToken){server.send(403,"text/plain","Session expired");return;}
     const String mhz=server.arg("mhz");
-    if(mhz!="80"&&mhz!="160"){server.send(400,"text/plain","Invalid frequency");return;}
-    gifTurbo=mhz=="160";gifCpuMHz=0;resetSlides();
+    if(mhz!="80"&&mhz!="160"&&mhz!="overlap"){server.send(400,"text/plain","Invalid frequency");return;}
+    player.overlapEnabled=mhz=="overlap";gifTurbo=mhz!="80";gifCpuMHz=0;resetSlides();
     quickGif();
   });
   server.on("/update",HTTP_GET,updatePage);

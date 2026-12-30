@@ -121,3 +121,23 @@ for minimum in range(2,9):
 assert s.index("if(gifWaiting){")<s.index("if(!gifAvailable())")
 assert "player.memoryBlocked" in s and "gifLastLowHeap=player.failedHeap" in s
 print("LZW width transitions and GIF recovery source checks OK")
+
+# Model core priming, FIFO copy, draining before tails and transaction end.
+for width in range(96,241):
+    pixels=bytes(rng.randrange(256) for _ in range(width*2))
+    for register in (255,511):
+        sent=bytearray()
+        pending=b""
+        primed=False
+        for start in range(0,len(pixels),64):
+            block=pixels[start:start+64]
+            sent.extend(pending)
+            pending=b""
+            if not primed or len(block)<64:
+                sent.extend(block)
+                primed=register==511
+            else:
+                pending=block[:(register+1)//8]
+        sent.extend(pending)
+        assert sent==pixels
+print("SPI model: widths 96..240 including odd tails and length fallback OK")

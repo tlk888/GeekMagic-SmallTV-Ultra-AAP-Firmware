@@ -2,7 +2,7 @@
 
 Unofficial firmware for the ESP-12F SmallTV Ultra with 4 MiB flash and a 240 x 240 ST7789 display. Check your board layout and recovery options before installing.
 
-**0.4.22 is a source candidate.** Hardware validation is pending.
+**0.4.23** adds optional SPI overlap for GIF playback. Enable it at /gif-cpu. A reboot restores synchronous output.
 
 ## Features
 
