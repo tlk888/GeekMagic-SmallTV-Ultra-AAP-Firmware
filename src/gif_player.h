@@ -82,6 +82,8 @@ class Player {
   alignas(4) uint16_t scan[242]{};
   uint8_t row[240];
   alignas(4) uint8_t buffer[1024];
+  unsigned frameExtended=0;
+  uint32_t lastPromotionCheck=0;
   size_t cursor=0,available=0;
   unsigned globalCount=0,colors=0;
   uint16_t* palette=nullptr;
@@ -97,7 +99,7 @@ class Player {
   uint32_t readUs=0,readCalls=0,lastExpandAccum=0;
   bool refill(){
     const uint32_t start=micros();
-    const int n=file.read(buffer,sizeof buffer);
+    const int n=file.read(buffer,readCapacity());
     readUs+=micros()-start;++readCalls;
     cursor=0;available=n>0?size_t(n):0;
     return available!=0;
@@ -156,12 +158,15 @@ class Player {
   // Every dictionary entry is built exclusively from validated literals.
   // Expand backwards from the end of the stack, then consume forwards.
   // The unconsumed suffix survives across scanline boundaries.
-  __attribute__((always_inline)) inline int pixel(){
+  // A prefetched code belongs to the current dictionary and is consumed once.
+  __attribute__((always_inline)) inline int pixel(int pending=-3){
     Work& dict=*work;
     uint8_t* const end=dict.stack.get()+4096;
     if(stackSize){const int v=end[-int(stackSize)];--stackSize;return v;}
     for(unsigned tries=0;tries<4096;++tries){
-      int c=code();if(c<0)return -1;
+      int c=pending==-3?code():pending;
+      pending=-3;
+      if(c<0)return -1;
       if(c==int(clearCode)){resetCodes();continue;}
       if(c==int(endCode))return -2;
       if(c>int(nextCode)||c>=4096)return -1;
@@ -228,6 +233,77 @@ class Player {
     }
     return true;
   }
+  // Opaque wide-dictionary path. Keep the 0.4.24 decoder for all
+  // control codes, KwKwK, long phrases and phrases split across bursts.
+  template<bool extended> __attribute__((optimize("O3"))) bool decodeShort(unsigned count){
+    const uint16_t* const lut=palette;
+    uint16_t* const parents=work->wide.get();
+    uint8_t* const tails=work->suffix.get();
+    const uint8_t* const end=work->stack.get()+4096;
+    unsigned pos=0;
+    while(pos<count){
+      if(stackSize){
+        const unsigned take=std::min(stackSize,count-pos);
+        const uint8_t* src=end-stackSize;
+        for(unsigned j=0;j<take;++j)scan[pos+j]=lut[src[j]];
+        pos+=take;stackSize-=take;
+        continue;
+      }
+      const int raw=code();
+      if(raw<0)return false;
+      const unsigned in=unsigned(raw);
+      unsigned head=in,len=1,mid=0,extra=0;
+      if(in>=clearCode){
+        len=0;
+        if(in>endCode&&in<nextCode&&count-pos>=2){
+          const unsigned parent=parents[in];
+          // Parents strictly predate their children. Entries are populated
+          // only from previously validated literals and phrases.
+          if(parent<clearCode){head=parent;len=2;}
+          else if(parent>endCode&&parent<in&&count-pos>=3){
+            head=parents[parent];
+            if(head<clearCode){mid=parent;len=3;}
+            else if(extended&&count-pos>=4){
+              // Cache up to three additional suffixes in one register.
+              // Do not touch the output until the full phrase fits.
+              unsigned child=parent;
+              for(unsigned n=4;n<=6&&n<=count-pos;++n){
+                if(head<=endCode||head>=child)break;
+                extra=(extra<<8)|tails[head];
+                child=head;head=parents[child];
+                if(head<clearCode){mid=parent;len=n;break;}
+              }
+            }
+          }
+        }
+        if(!len){
+          const int value=pixel(raw);
+          if(value<0)return false;
+          scan[pos++]=lut[value];
+          continue;
+        }
+      }
+      if(head>=colors)return false;
+      scan[pos++]=lut[head];
+      if(extended&&len>=4){
+        ++frameExtended;
+        scan[pos++]=lut[extra&255u];
+        if(len>=5)scan[pos++]=lut[(extra>>8)&255u];
+        if(len==6)scan[pos++]=lut[extra>>16];
+      }
+      if(len>=3)scan[pos++]=lut[tails[mid]];
+      if(len>=2)scan[pos++]=lut[tails[in]];
+      first=int(head);
+      if(previous>=0&&nextCode<4096){
+        parents[nextCode]=uint16_t(previous);
+        tails[nextCode]=uint8_t(head);
+        ++nextCode;
+        if(nextCode>codeMask&&codeBits<12){++codeBits;codeMask=(codeMask<<1)|1u;}
+      }
+      previous=raw;
+    }
+    return true;
+  }
   bool startFrame(Adafruit_ST7789& t){
     // Process a bounded number of extension blocks before yielding to the web.
     for(unsigned n=0;n<16;++n){
@@ -274,10 +350,12 @@ class Player {
     uint32_t decodingTime=0;
     unsigned remaining=unsigned(w)*rows;
     aap_spi::WireStream bus;
+    const bool direct=shortLzw&&wideDictionary();
     while(remaining){
       const unsigned take=std::min(remaining,unsigned(aap_spi::BURST_PIXELS));
       const uint32_t begin=micros();
-      const bool valid=decodeRow<true>(take);
+      const bool valid=direct?(extendedLzw?decodeShort<true>(take):decodeShort<false>(take)):decodeRow<true>(take);
+      if(direct)frameShort=true;
       decodingTime+=micros()-begin;
       if(!valid){bus.drain();return false;}
       if(bus.send(scan,take))frameOverlap=true;
@@ -327,13 +405,32 @@ public:
   }
   bool active()const{return bool(file);}
   bool wideDictionary()const{return work&&bool(work->wide);}
+  uint32_t promotions=0;
+  // Every image descriptor initializes a fresh LZW table. Swap only
+  // between images and keep the compact table on allocation failure.
+  void preferWide(uint32_t now){
+    if(!active()||!work||inside||work->wide||!shortLzw||now-lastPromotionCheck<3000u)return;
+    lastPromotionCheck=now;
+    // Keep at least 5 KiB during the swap and >11 KiB afterwards.
+    if(ESP.getFreeHeap()<13600u||ESP.getMaxFreeBlockSize()<8256u)return;
+    std::unique_ptr<uint16_t[]> next(new(std::nothrow) uint16_t[4096]);
+    if(!next||ESP.getFreeHeap()<HEAP_RESERVE+1024u-6144u||
+       ESP.getMaxFreeBlockSize()<BLOCK_RESERVE)return;
+    work->wide=std::move(next);
+    work->prefix.reset();
+    ++promotions;
+  }
   bool decoding()const{return inside;}
-  void stop(){file.close();work.reset();slot=0;inside=false;}
+  void stop(){file.close();work.reset();cursor=available=0;slot=0;inside=false;}
   uint32_t failedHeap=0;
   bool memoryBlocked=false;
+  bool extendedLzw=false;
+  unsigned lastExtended=0;
+  unsigned readCapacity()const{return sizeof buffer;}
+  bool shortLzw=true,frameShort=false,lastShort=false;
   bool groupRows=true,frameOverlap=false,lastOverlap=false;
   bool start(Adafruit_ST7789& t,int s){
-    memoryBlocked=false;lastOverlap=false;
+    lastPromotionCheck=millis();memoryBlocked=false;lastExtended=0;lastOverlap=false;lastShort=false;
     stop();error="";
     heapBefore=ESP.getFreeHeap();blockBefore=ESP.getMaxFreeBlockSize();heapAfter=heapBefore;blockAfter=blockBefore;
     const String filename=path(s);
@@ -370,7 +467,7 @@ public:
       }
     }
     if(!inside&&int32_t(millis()-due)<0)return true;
-    if(!inside){frameOverlap=false;lastExpandAccum=readUs=readCalls=drawUs=decodeUs=0;frameStarted=millis();if(!startFrame(t)){stop();error="Invalid GIF blocks";return false;}}
+    if(!inside){frameExtended=0;frameShort=false;frameOverlap=false;lastExpandAccum=readUs=readCalls=drawUs=decodeUs=0;frameStarted=millis();if(!startFrame(t)){stop();error="Invalid GIF blocks";return false;}}
     if(!inside)return true;
     // Yield to the main loop in bounded slices, not after every row and
     // not after every pixel's millis() call.
@@ -397,7 +494,7 @@ public:
       if(pixelCount==uint32_t(w)*h){
         t.endWrite();
         if((pixel()!=-2||!skipBytes(blockLeft)||!skipBlocks())){stop();error="Invalid GIF end";return false;}
-        lastOverlap=frameOverlap;lastDrawUs=drawUs;lastDecodeUs=decodeUs;
+        lastExtended=frameExtended;lastShort=frameShort;lastOverlap=frameOverlap;lastDrawUs=drawUs;lastDecodeUs=decodeUs;
         lastReadUs=readUs;lastReadCalls=readCalls;lastExpandUs=lastExpandAccum;
         prevX=x;prevY=y;prevW=w;prevH=h;prevDispose=dispose;
         const uint32_t done=millis();lastDecodeMs=done-frameStarted;lastTargetMs=delayMs;lastFramePixels=pixelCount;

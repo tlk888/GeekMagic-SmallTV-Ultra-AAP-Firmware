@@ -159,3 +159,92 @@ for width in [1,3,16,31,32,33,81,96,97,128,149,160,216,239,240]:
                 consumed+=n
             assert sent==srcbytes
 print("Grouped GIF rows and native text/dial window boundaries OK")
+
+# Compare the mixed short-path / stack decoder with a full-string oracle.
+# Reuse dictionary memory across clears and force phrase splits at 32 pixels.
+hits=set()
+for bits in range(2,9):
+    alpha=1<<bits
+    endcode=alpha+1
+    parents=[0]*4096
+    tails=[0]*4096
+    for run in range(3):
+        table=[bytes([i]) for i in range(alpha)]+[None,None]
+        previous=None
+        actual=bytearray()
+        expected=bytearray()
+        for step in range(4700):
+            k=len(table)
+            raw=rng.randrange(alpha)
+            if step and k<4096 and (step<45 or step%31==0):
+                raw=k
+            elif step>1 and step%4:
+                raw=rng.randrange(endcode+1,k)
+            expected_word=table[raw] if raw<k else table[previous]+table[previous][:1]
+            room=32-len(actual)%32
+            longword=None
+            if endcode<raw<k and room>=4 and endcode<parents[raw]<raw:
+                child=parents[raw]
+                head=parents[child]
+                extra=0
+                for n in range(4,min(6,room)+1):
+                    if not endcode<head<child:break
+                    extra=(extra<<8)|tails[head]
+                    child=head
+                    head=parents[child]
+                    if head<alpha:
+                        longword=bytes([head])+extra.to_bytes(n-3,'little')+bytes([tails[parents[raw]],tails[raw]])
+                        hits.add(('extended',n))
+                        break
+            if raw<alpha:
+                word=bytes([raw])
+            elif raw<k and room>=2 and parents[raw]<alpha:
+                word=bytes([parents[raw],tails[raw]])
+            elif raw<k and room>=3 and endcode<parents[raw]<raw and parents[parents[raw]]<alpha:
+                mid=parents[raw]
+                word=bytes([parents[mid],tails[mid],tails[raw]])
+            elif longword is not None:
+                word=longword
+            else:
+                hits.add("fallback")
+                stack=[]
+                c=raw
+                if c==k:
+                    c=previous
+                    stack.append(first)
+                while c>=alpha:
+                    assert endcode<c<k
+                    stack.append(tails[c])
+                    c=parents[c]
+                word=bytes([c]+stack[::-1])
+            assert word==expected_word
+            hits.add(len(word))
+            first=word[0]
+            if previous is not None and k<4096:
+                parents[k]=previous
+                tails[k]=first
+                table.append(table[previous]+expected_word[:1])
+            previous=raw
+            actual.extend(word)
+            expected.extend(expected_word)
+        assert actual==expected
+assert {1,2,3,32,"fallback"}<=hits
+print("LZW model: 98,700 phrases including resets, special codes, 32-pixel splits and full dictionaries OK")
+
+assert all(('extended',n) in hits for n in (4,5,6))
+# Retain a body through partial writes. TCP copies each accepted byte.
+for size in (1,535,536,537,2320,16384):
+    expected=bytes(rng.randrange(256) for _ in range(size))
+    body=expected
+    queued=bytearray()
+    for room in [0,1,7,0,535,536]*50:
+        if len(queued)==size:
+            assert body is None
+            break
+        assert body is not None
+        chunk=body[len(queued):len(queued)+min(room,536)]
+        queued.extend(chunk[:rng.randint(0,len(chunk))])
+        if len(queued)==size:
+            body=None
+    assert queued==expected and body is None
+print("Extended phrases and HTTP buffer lifetime model OK")

@@ -2,7 +2,9 @@
 
 Unofficial firmware for the ESP-12F SmallTV Ultra with 4 MiB flash and a 240 x 240 ST7789 display. Check your board layout and recovery options before installing.
 
-**0.4.24** is a test build. Hardware validation is pending. Use /gif-cpu to compare the default four-row mode with single-row overlap and synchronous output.
+## 0.4.27
+
+GIF reads use a fixed 1 KiB buffer. LZW 3 remains the default. When playback resumes with a compact dictionary, the player retries the wide dictionary between frames every three seconds if memory permits and the HTTP queue is idle. Check gif_promotions, gif_wide_dictionary and gif_lzw_short at /status.json. HTTP responses release their body after the last copied write while the socket waits for acknowledgement. Control release: 0.4.24.
 
 ## Features
 
