@@ -49,6 +49,6 @@ python .\tools\build_aap.py
 
 Во время декодирования частота процессора поднимается до 160 МГц, SPI — до 40 МГц. Ускорения включаются автоматически. Скорость зависит от сложности кадров и задержек исходного файла. На \`/perf.json\` видны интервалы кадров и переходов, на \`/status.json\` — состояние сети, памяти и ошибки плеера.
 
-Погода предоставляется [Open-Meteo](https://open-meteo.com/). Параметры платы, зависимости и проверки приведены в [английской версии](README.md#hardware-and-third-party-components). Это независимый проект. Лицензия на код проекта пока не выбрана.
+Погода предоставляется [Open-Meteo](https://open-meteo.com/). Параметры платы, зависимости и проверки приведены в [английской версии](README.md#hardware-and-third-party-components). Это независимый проект. Код проекта доступен по [MIT](LICENSE). У сторонних компонентов свои лицензии.
 
 [Участие в проекте](CONTRIBUTING.md) | [Кодекс поведения](CODE_OF_CONDUCT.md) | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases) | [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases)
