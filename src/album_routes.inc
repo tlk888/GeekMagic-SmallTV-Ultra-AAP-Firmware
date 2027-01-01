@@ -22,9 +22,9 @@ void albumPage(){
     present[i]=true;sizes[i]=f.size();f.close();
   }
   webPage.render([&](WebPage& p){
-  p+=F("<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'><title>AAP GIF album</title>"
-    "<style>body{font:17px system-ui;max-width:620px;margin:auto;padding:18px;background:#10202a;color:#e8f4fa}*{box-sizing:border-box}a{color:#65dfd6}form,section{background:#19303d;padding:14px;border-radius:12px;margin:12px 0}button,input,select{font:inherit;min-height:48px;width:100%;margin:8px 0;padding:9px;border-radius:8px;color:#fff;background:#10202a;border:1px solid #456677}button{background:#65dfd6;color:#10202a;font-weight:650}label{display:block;margin:10px 0}input[type=checkbox]{width:24px;min-height:24px;margin:10px;vertical-align:middle}small{color:#b0c5d0}[hidden]{display:none!important}#gifPreview{margin:12px 0;text-align:center}#gifStage{position:relative;display:inline-block;max-width:100%;overflow:hidden;vertical-align:middle;background:#000}#gifImage{display:block;width:100%;height:auto}#gifCropBox{position:absolute;border:2px solid #65dfd6;box-shadow:0 0 0 1000px #0009;cursor:move;touch-action:none}#gifCropHandle{position:absolute;right:0;bottom:0;width:28px;height:28px;background:#65dfd6;cursor:nwse-resize;touch-action:none}#gifCropControls{text-align:left}input[type=range]{padding:0;accent-color:#65dfd6}button:disabled{opacity:.5}</style>"
-    "<h1>GIF &amp; carousel</h1><a href='/'>Display settings</a><h2>Playlist</h2>");
+  p+=F(AAP_HEAD "<title>AAP GIF album</title>"
+    "<style>body{font:17px system-ui;max-width:620px;margin:auto;padding:18px;background:#eef4fa;color:#18334e}*{box-sizing:border-box}a{color:#125eaf}form,section{background:#ffffff;padding:14px;border-radius:12px;margin:12px 0}button,input,select{font:inherit;min-height:48px;width:100%;margin:8px 0;padding:9px;border-radius:8px;color:#18334e;background:#f7faff;border:1px solid #c6d6e6}button{background:#125eaf;color:#fff;font-weight:650}label{display:block;margin:10px 0}input[type=checkbox]{width:24px;min-height:24px;margin:10px;vertical-align:middle}small{color:#48617a}[hidden]{display:none!important}#gifPreview{margin:12px 0;text-align:center}#gifStage{position:relative;display:inline-block;max-width:100%;overflow:hidden;vertical-align:middle;background:#000}#gifImage{display:block;width:100%;height:auto}#gifCropBox{position:absolute;border:3px solid #fffffff7;box-shadow:0 0 0 1000px #ffffffe8;cursor:move;touch-action:none}#gifCropHandle{position:absolute;right:0;bottom:0;width:28px;height:28px;background:#fff;border:1px solid #444;cursor:nwse-resize;touch-action:none}#gifCropControls{text-align:left}input[type=range]{padding:0;accent-color:#125eaf}button:disabled{opacity:.5}</style>"
+    "<h1>GIF album</h1><a href='/'>Display settings</a><h2>Playlist</h2>");
   if(!fsReady){
     p+=F("<section>Storage not mounted. Initializing erases only the filesystem partition (old files may be lost). Firmware and EEPROM Wi-Fi settings are not affected."
       "<form method='post' action='/album/init'><input type='hidden' name='csrf' value='");p+=csrfToken;
@@ -48,34 +48,56 @@ void albumPage(){
       p+=F("<form method='post' action='/album/delete'><input type='hidden' name='csrf' value='");p+=csrfToken;p+=F("'><input type='hidden' name='slot' value='");p+=String(i);p+=F("'><button>Delete slot ");p+=String(i);p+=F("</button></form></section>");
     }
     if(freeSlot){
-      p+=F("<form id='upload' data-budget='");p+=String(budget);p+=F("' method='post' enctype='multipart/form-data' action='/album/upload?csrf=");p+=csrfToken;
+      p+=F("<form id='upload' data-block='");p+=String(haveInfo?info.blockSize:4096);p+=F("' data-budget='");p+=String(budget);p+=F("' method='post' enctype='multipart/form-data' action='/album/upload?csrf=");p+=csrfToken;
       p+=F("'><label>Free slot <select id='uploadSlot'>");
       for(unsigned i=1;i<=aap_gif::SLOTS;++i)if(!present[i]){p+=F("<option value='");p+=String(i);p+=F("'>");p+=String(i);p+=F("</option>");}
       p+=F("</select></label><label>Animated GIF or WebP <input type='file' name='gif' accept='.gif,.webp,image/gif,image/webp' required></label>"
-        "<label>Framing <select id='gifMode'><option value='fit'>Fit whole image (keep proportions)</option><option value='crop'>Crop selected square</option></select></label>"
-        "<label>Maximum size <select id='gifMax'><option value='240'>240 px</option><option value='216'>216 px</option><option value='200'>200 px</option><option value='160'>160 px</option><option value='120'>120 px</option></select></label>"
-        "<label>File budget <select id='gifBudget'><option value='800'>Auto (available space)</option><option>64</option><option>96</option><option>128</option><option>200</option><option>256</option></select> KiB</label>"
+        "<fieldset class='framing'><legend>Framing</legend>"
+        "<label><input type='radio' name='framing' value='crop' checked>Crop selected square</label>"
+        "<label><input type='radio' name='framing' value='fit'>Fit whole image</label></fieldset>"
+        "<label><input type='checkbox' id='gifDither'>Dithering</label>"
         "<label>Colors per frame <select id='gifColors'><option value='256'>256 (default)</option><option>128</option><option>64</option><option>32</option><option>16</option></select></label>"
-        "<div id='gifPreview' hidden><div id='gifStage'><img id='gifImage' alt='Animation preview'><div id='gifCropBox' hidden><span id='gifCropHandle' aria-hidden='true'></span></div></div>"
+        "<div class='pair'><label>FPS limit<select id='gifFps'><option value='0'>Original</option><option>30</option><option>25</option><option>20</option><option>15</option><option>12</option><option>10</option><option>8</option><option>5</option></select></label>"
+        "<label>Speed<select id='gifSpeed'><option value='0.5'>0.5x</option><option value='0.75'>0.75x</option><option value='1' selected>1x</option><option value='1.25'>1.25x</option><option value='1.5'>1.5x</option><option value='2'>2x</option></select></label></div>"
+        "<div id='gifPreview' hidden><div id='gifStage'><canvas id='gifImage' aria-label='Animation preview'></canvas><div id='gifCropBox' hidden><span id='gifCropHandle' aria-hidden='true'></span></div></div>"
         "<div id='gifCropControls' hidden><small>Drag the square or its lower-right corner. Sliders adjust the same crop.</small>"
         "<label>Square size <input id='gifCropSize' type='range' min='1' step='1'></label>"
         "<label>Horizontal position <input id='gifCropX' type='range' min='0' step='1'></label>"
         "<label>Vertical position <input id='gifCropY' type='range' min='0' step='1'></label>"
         "<button id='gifResetCrop' type='button'>Reset crop</button></div><p id='gifInfo'></p></div>"
-        "<small>GIF output. Up to 800 KiB each. If needed, resolution is reduced to fit. Only one version is stored.</small>"
-        "<button id='gifUploadButton' disabled>Compare sizes</button><p id='uploadProgress' aria-live='polite'></p></form>"
+        "<div id='gifTrim' hidden><div class='pair'><label>First frame<input type='number' id='gifStart' min='1' required></label>"
+        "<label>Last frame<input type='number' id='gifEnd' min='2' required></label></div>"
+        "<div id='trimRail'><input type='range' id='trimLeft' min='1' aria-label='First frame'>"
+        "<input type='range' id='trimRight' min='2' aria-label='Last frame'></div></div>"
+        "<label><input id='gifSmooth' type='checkbox'>Smooth edges</label>"
+        "<details id='grade'><summary>Color adjustments</summary>"
+        "<div id='gradeSliders'></div><div class='pair'><button id='compare' type='button'>Hold original</button>"
+        "<button id='resetGrade' type='button'>Reset colors</button></div></details>"
+        "<canvas id='gifResult' aria-label='Encoded output' hidden></canvas><p id='gifSummary' aria-live='polite'></p>"
+        "<small>GIF output. Up to 800 KiB each. Crop outputs 240 × 240. Dithering may increase file size.</small>"
+        "<button id='gifUploadButton' disabled>Upload previewed GIF</button><p id='uploadProgress' aria-live='polite'></p></form>"
         "<script src='/album/gif.js?v=" AAP_GIF_HASH "'></script><script>AAPGif.setupEditor(document.getElementById('upload'));</script>");
     }else p+=F("<p>All 16 slots are occupied.</p>");
   }
-  p+=F("<h2>Playback settings</h2><form action='/album/settings' method='post'><input type='hidden' name='csrf' value='");p+=csrfToken;
+  if(aap_face::english)p+=F("<i hidden id=langEN></i>");
+  });
+}
+void carouselPage(){
+  if(!auth())return;
+  noCache();
+  uint16_t slots=0;
+  if(fsReady)for(unsigned i=1;i<=aap_gif::SLOTS;++i)if(aap_gif::exists(i))slots|=1u<<(i-1);
+  webPage.render([&](WebPage& p){
+  p+=F(AAP_HEAD "<title>AAP Carousel</title><h1>Carousel</h1><h2>Playback settings</h2><form action='/album/settings' method='post'><input type='hidden' name='csrf' value='");p+=csrfToken;
   p+=F("'><label>GIF selection <select name='slot'><option value='0'>Playlist (slot order)</option>");
-  if(fsReady)for(unsigned i=1;i<=aap_gif::SLOTS;++i)if(present[i]){p+=F("<option value='");p+=String(i);p+="'";if(albumConfig.slot==i)p+=F(" selected");p+=F(">Slot ");p+=String(i);p+=F("</option>");}
+  for(unsigned i=1;i<=aap_gif::SLOTS;++i)if(slots&(1u<<(i-1))){p+=F("<option value='");p+=String(i);p+="'";if(albumConfig.slot==i)p+=F(" selected");p+=F(">Slot ");p+=String(i);p+=F("</option>");}
   p+=F("</select></label><label>Seconds per GIF (5–120)<input name='gifSeconds' type='number' min='5' max='120' value='");p+=String(albumConfig.gifSeconds);
   p+=F("'></label><label>Seconds per screen (5–120)<input name='slideSeconds' type='number' min='5' max='120' value='");p+=String(albumConfig.slideSeconds);
   p+=F("'></label><p>Auto carousel plays every GIF in slot order before returning to the other screens. Seconds per GIF applies to the playlist. Seconds per screen applies to other screens and a fixed GIF slot.</p><strong>Carousel screens</strong>");
-  const char* names[]={"Calendar clock","Weather forecast","","GIF playlist"};
-  for(unsigned i=0;i<4;++i){if(!(CAROUSEL_MASK&(1u<<i)))continue;p+=F("<label><input type='checkbox' name='s");p+=String(i);p+=F("' value='1'");if(albumConfig.mask&(1u<<i))p+=F(" checked");p+='>';p+=names[i];p+=F("</label>");}
+  const char* names[]={"Calendar clock","24-hour charts","5-day forecast","GIF playlist","Sun &amp; Moon"};
+  for(unsigned i=0;i<CAROUSEL_COUNT;++i){if(!(CAROUSEL_MASK&(1u<<i)))continue;p+=F("<label><input type='checkbox' name='s");p+=String(i);p+=F("' value='1'");if(albumConfig.mask&(1u<<i))p+=F(" checked");p+='>';p+=names[i];p+=F("</label>");}
   p+=F("<button>Save playback settings</button></form><p><a href='/'>Choose the active screen</a></p>");
+  if(aap_face::english)p+=F("<i hidden id=langEN></i>");
   });
 }
 void initAlbum(){
@@ -91,10 +113,10 @@ void albumSettings(){
   if(!parseNumber(server.arg("slot"),0,aap_gif::SLOTS,c.slot)||!parseNumber(server.arg("slideSeconds"),5,120,c.slideSeconds)||!parseNumber(server.arg("gifSeconds"),5,120,c.gifSeconds)||(c.slot&&(!fsReady||!aap_gif::exists(c.slot)))){
     server.send(400,"text/plain","Invalid playback settings");return;
   }
-  for(unsigned i=0;i<4;++i)if((CAROUSEL_MASK&(1u<<i))&&server.arg(String("s")+i)=="1")c.mask|=1u<<i;
+  for(unsigned i=0;i<CAROUSEL_COUNT;++i)if((CAROUSEL_MASK&(1u<<i))&&server.arg(String("s")+i)=="1")c.mask|=1u<<i;
   if(!c.mask){server.send(400,"text/plain","Select at least one carousel screen");return;}
   if(!saveAlbum(c)){server.send(500,"text/plain","Cannot save playback settings");return;}
-  resetSlides();redirectAlbum();
+  resetSlides();server.sendHeader("Location","/carousel");server.send(303,"text/plain","Saved");
 }
 void deleteAlbum(){
   if(!albumAuth())return;

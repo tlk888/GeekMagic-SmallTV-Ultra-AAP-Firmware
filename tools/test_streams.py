@@ -5,7 +5,7 @@ import gzip,re
 rng=Random(410)
 src=Path(__file__).resolve().parents[1]/"src"
 assets=(src/"web_assets.h").read_text()
-for key,raw in [("GIF",(src/"gif_browser.h").read_text(encoding="utf8").split('R"AAPJS(')[1].split(')AAPJS"',1)[0]),("WEATHER",(src/"weather_browser.js").read_text(encoding="utf8"))]:
+for key,raw in [("UI",(src/"mobile.js").read_text(encoding="utf8")),("GIF",(src/"gif_browser.h").read_text(encoding="utf8").split('R"AAPJS(')[1].split(')AAPJS"',1)[0]),("WEATHER",(src/"weather_browser.js").read_text(encoding="utf8"))]:
     data=bytes(map(int,assets.split(key+"_GZ[] PROGMEM={")[1].split("};")[0].strip().rstrip(",").split(",")))
     assert gzip.decompress(data)==raw.encode()
     # Simulate partial writes across 536-byte boundaries.

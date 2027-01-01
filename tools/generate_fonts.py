@@ -40,6 +40,7 @@ def dial_header():
     groups=[
         ("DIAL_HOUR",["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII"],15,500,85),
         ("DIAL_DAY",["ПОНЕДЕЛЬНИК","ВТОРНИК","СРЕДА","ЧЕТВЕРГ","ПЯТНИЦА","СУББОТА","ВОСКРЕСЕНЬЕ"],15,500,83),
+        ("DIAL_EN",["MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY","SUNDAY"],15,500,83),
         ("DIAL_DIGIT",list("0123456789:"),28,420,90),
     ]
     for group,words,size,weight,width in groups:

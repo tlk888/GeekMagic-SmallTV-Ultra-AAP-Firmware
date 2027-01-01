@@ -183,7 +183,38 @@ function reduceColors(q,max){
   for(let i=0;i<indices.length;i++)indices[i]=to[indices[i]];
   return q;
 }
-function writer(w,h,maxColors=256){
+// Ordered dithering stays anchored to display pixels across frames.
+// Pick a second palette entry whose blend best approximates the input.
+function ordered(q,data,w){
+  const pattern=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+  const {indices,pal}=q,live=Array.from(new Set(indices)),cache=new Map();
+  for(let i=0;i<indices.length;i++){
+    const a=indices[i],r=pal[a*3],g=pal[a*3+1],b=pal[a*3+2];
+    const dr=data[4*i]-r,dg=data[4*i+1]-g,db=data[4*i+2]-b;
+    if(!(dr||dg||db))continue;
+    // Bin source colors for the search, then compute exact coverage per pixel.
+    const key=(a<<12)|(data[4*i]>>4<<8)|(data[4*i+1]>>4<<4)|(data[4*i+2]>>4);
+    let next=cache.get(key);
+    if(next===undefined){
+      let best=0;next=a;
+      const cr=(data[4*i]&240)+7.5-r,cg=(data[4*i+1]&240)+7.5-g,cb=(data[4*i+2]&240)+7.5-b;
+      for(const k of live){
+        const x=pal[3*k]-r,y=pal[3*k+1]-g,z=pal[3*k+2]-b;
+        const dot=2*x*cr+4*y*cg+z*cb;
+        if(dot<=0)continue;
+        const len=2*x*x+4*y*y+z*z,t=Math.min(1,dot/len);
+        const gain=t*(2*dot-t*len);
+        if(gain>best){best=gain;next=k;}
+      }
+      cache.set(key,next);
+    }
+    if(next===a)continue;
+    const x=pal[3*next]-r,y=pal[3*next+1]-g,z=pal[3*next+2]-b;
+    const fraction=(2*x*dr+4*y*dg+z*db)/(2*x*x+4*y*y+z*z);
+    if(fraction*16>pattern[((i/w&3)<<2)|(i%w&3)]+0.5)indices[i]=next;
+  }
+}
+function writer(w,h,maxColors=256,dither=false){
   const parts=[];let length=0,first=true;
   // Compare actual quantized display colors, not palette indexes: local
   // palettes can change between frames. Encode only the rectangle whose
@@ -195,6 +226,7 @@ function writer(w,h,maxColors=256){
   add([0x21,0xff,11,78,69,84,83,67,65,80,69,50,46,48,3,1,0,0,0]);
   return {frame(rgba,delay){
     const q=reduceColors(quantize(rgba),maxColors);
+    if(dither)ordered(q,rgba,w);
     const colors=new Uint32Array(256);
     for(let i=0;i<256;i++)colors[i]=(q.pal[3*i]<<16)|(q.pal[3*i+1]<<8)|q.pal[3*i+2];
     let left=w,top=h,right=-1,bottom=-1;
@@ -225,13 +257,36 @@ function writer(w,h,maxColors=256){
     for(let i=0;i<data.length;i+=255){const b=data.subarray(i,i+255);add([b.length]);add(b);}add([0]);return length;
   },finish(){add([0x3b]);return new Blob(parts,{type:"image/gif"});}};
 }
-async function convert(source,max,notify,crop,maxColors){
-  const geo=outputGeometry(source,max,crop),{w,h}=geo;
+// Decode all predecessors for disposal and compositing. Emit only selected frames.
+function timeline(frames,{start=1,end=frames.length,fps=0,speed=1}={}){
+  if(!Number.isInteger(start)||!Number.isInteger(end)||start<1||end>frames.length||end<=start)
+    throw Error("Select at least two consecutive frames");
+  if(!Number.isFinite(fps)||fps<0||fps>50||!(speed>=0.25&&speed<=4))throw Error("Invalid playback settings");
+  let time=0,next=0;
+  const samples=[];
+  for(let i=start-1;i<end;i++){
+    if(!fps||time>=next-0.001){
+      samples.push({i,time});
+      if(fps)next=(Math.floor(time*fps/1000+0.00001)+1)*1000/fps;
+    }
+    time+=frames[i].delay/speed;
+  }
+  if(samples.length<2)throw Error("Clip too short for this FPS. Increase FPS or extend the range.");
+  const delays=new Int32Array(end);
+  let duration=0;
+  for(let j=0;j<samples.length;j++){
+    const stop=j+1<samples.length?samples[j+1].time:time;
+    const ms=Math.max(20,Math.round((stop-duration)/10)*10);
+    if(ms>60000)throw Error("Frame delay exceeds 60 seconds");
+    delays[samples[j].i]=ms;duration+=ms;
+  }
+  return {delays,count:samples.length,duration,edited:start!==1||end!==frames.length||!!fps||speed!==1};
+}
+function compositor(source){
   const canvas=document.createElement("canvas");canvas.width=source.width;canvas.height=source.height;
   const ctx=canvas.getContext("2d",{willReadFrequently:true});
   const tile=document.createElement("canvas"),tc=tile.getContext("2d");
-  const resized=document.createElement("canvas");resized.width=w;resized.height=h;const rc=resized.getContext("2d",{willReadFrequently:true});
-  const wr=writer(w,h,maxColors),first=source.frames[0];let prev=null,saved=null;
+  const first=source.frames[0];let prev=null,saved=null;
   function clear(x,y,w,h,transparent){
     ctx.clearRect(x,y,w,h);
     if(!transparent&&source.global&&source.bg*3+2<source.global.length){const p=source.bg*3;ctx.fillStyle="rgb("+source.global[p]+","+source.global[p+1]+","+source.global[p+2]+")";ctx.fillRect(x,y,w,h);}
@@ -240,9 +295,12 @@ async function convert(source,max,notify,crop,maxColors){
     const [r,g,b,a]=source.background;ctx.clearRect(x,y,w,h);
     if(a){ctx.fillStyle="rgba("+r+","+g+","+b+","+(a/255)+")";ctx.fillRect(x,y,w,h);}
   }
+  return async n=>{
+    if(!n){
+      prev=saved=null;ctx.clearRect(0,0,canvas.width,canvas.height);
   if(source.kind==="webp")webpBackground(0,0,source.width,source.height);
   else clear(0,0,source.width,source.height,first.transparent>=0);
-  for(let n=0;n<source.frames.length;n++){
+    }
     const f=source.frames[n];
     if(source.kind==="webp"){
       if(prev&&prev.dispose)webpBackground(prev.x,prev.y,prev.w,prev.h);
@@ -262,9 +320,66 @@ async function convert(source,max,notify,crop,maxColors){
     for(const y of rows)for(let x=0;x<f.w;x++){const c=decoded[pos++],j=(y*f.w+x)*4;if(c===f.transparent)continue;if(c*3+2>=f.pal.length)throw Error("Invalid palette index");img.data[j]=f.pal[c*3];img.data[j+1]=f.pal[c*3+1];img.data[j+2]=f.pal[c*3+2];img.data[j+3]=255;}
     tc.putImageData(img,0,0);ctx.drawImage(tile,f.x,f.y);
     }
-    rc.fillStyle="#000";rc.fillRect(0,0,w,h);rc.drawImage(canvas,geo.x,geo.y,geo.sw,geo.sh,0,0,w,h);
-    if(wr.frame(rc.getImageData(0,0,w,h).data,f.delay)>limit)return null;
-    prev=f;notify("Converting "+w+" x "+h+": "+(n+1)+"/"+source.frames.length);
+    prev=f;return canvas;
+  };
+}
+// One in-flight frame per player. Pausing keeps the actual displayed pixels.
+function player(source,target,fail){
+  const draw=compositor(source),ctx=target.getContext("2d");
+  let next=0,timer,paused=true,pending=false,closed=false;
+  async function step(){
+    if(paused||pending||closed)return;
+    pending=true;
+    const began=performance.now();
+    try{
+      const data=await draw(next),delay=source.frames[next].delay;
+      next=(next+1)%source.frames.length;
+      if(paused||closed)return;
+      if(target.width!==data.width||target.height!==data.height){target.width=data.width;target.height=data.height;}
+      ctx.clearRect(0,0,target.width,target.height);ctx.drawImage(data,0,0);target.hidden=false;
+      timer=setTimeout(step,Math.max(4,Math.max(20,delay)-(performance.now()-began)));
+    }catch(e){if(!closed)fail(e);}
+    finally{pending=false;}
+  }
+  return {pause(){paused=true;clearTimeout(timer)},resume(){if(paused&&!closed){paused=false;step()}},close(){closed=true;clearTimeout(timer)}};
+}
+function adjust(data,w,h,edit){
+  if(edit.smooth){
+    // Weak 3x3 binomial filter with clamped borders.
+    const src=data.slice();
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const p=4*(y*w+x),l=x?-4:0,r=x<w-1?4:0,u=y?-4*w:0,d=y<h-1?4*w:0;
+      for(let j=p;j<p+3;j++)data[j]=(20*src[j]+2*(src[j+l]+src[j+r]+src[j+u]+src[j+d])+
+        src[j+l+u]+src[j+r+u]+src[j+l+d]+src[j+r+d]+16)>>5;
+    }
+  }
+  const {brightness=0,contrast=0,saturation=0,warmth=0,hue=0}=edit;
+  if(!(brightness||contrast||saturation||warmth||hue))return;
+  const gain=1+contrast/100,offset=128*(1-gain)+brightness*1.28;
+  const angle=hue*Math.PI/180,c=Math.cos(angle)*(1+saturation/100),s=Math.sin(angle)*(1+saturation/100);
+  for(let p=0;p<data.length;p+=4){
+    const r=data[p],g=data[p+1],b=data[p+2],y=.299*r+.587*g+.114*b;
+    const red=(r-y)*c-(b-y)*s,blue=(r-y)*s+(b-y)*c;
+    data[p]=(y+red)*gain+offset+warmth*.55;
+    data[p+1]=(y-(.299*red+.114*blue)/.587)*gain+offset;
+    data[p+2]=(y+blue)*gain+offset-warmth*.55;
+  }
+}
+async function convert(source,max,notify,crop,maxColors,plan,alive){
+  const geo=outputGeometry(source,max,crop),{w,h}=geo;
+  const resized=document.createElement("canvas");resized.width=w;resized.height=h;const rc=resized.getContext("2d",{willReadFrequently:true});
+  const wr=writer(w,h,maxColors,plan.dither),draw=compositor(source);
+  rc.imageSmoothingEnabled=true;rc.imageSmoothingQuality=plan.edit.smooth?"high":"low";
+  for(let n=0;n<plan.delays.length;n++){
+    if(!alive())throw Error("Preview superseded");
+    const canvas=await draw(n);
+    if(plan.delays[n]){
+      rc.fillStyle="#000";rc.fillRect(0,0,w,h);rc.drawImage(canvas,geo.x,geo.y,geo.sw,geo.sh,0,0,w,h);
+      const data=rc.getImageData(0,0,w,h).data;
+      adjust(data,w,h,plan.edit);
+      if(wr.frame(data,plan.delays[n])>limit)return null;
+    }
+    notify("Converting "+w+" x "+h+": "+(n+1)+"/"+source.frames.length);
     if(n%4===0)await new Promise(r=>setTimeout(r,0));
   }
   return {gif:wr.finish(),w,h};
@@ -277,19 +392,20 @@ function choose(original,converted,budget){
   if(!valid.length)return null;
   return {...valid[0],options};
 }
-async function prepare(file,max,notify,crop=null,source=null,budget=limit,maxColors=256){
+async function prepare(file,max,notify,crop=null,source=null,budget=limit,maxColors=256,edit={},alive=()=>true){
   if(![16,32,64,128,256].includes(maxColors))throw Error("Invalid palette size");
   if(![240,216,200,160,120].includes(max))throw Error("Invalid output size");
   budget=Math.min(limit,budget);
   if(!(budget>0))throw Error("No free storage");
   const src=source||await readSource(file);
-  const original=maxColors===256&&src.kind==="gif"&&!crop&&src.width<=max&&src.height<=max&&src.frames.every(f=>f.dispose<=2)?file:null;
-  for(const size of [...new Set([max,Math.min(max,216),Math.min(max,200),Math.min(max,160),Math.min(max,120),Math.min(max,96)])]){
-    const converted=await convert(src,size,notify,crop,maxColors);
-    const best=choose(size===max?original:null,converted,budget);
-    if(best)return {...best,...outputGeometry(src,size,crop)};
-  }
-  throw Error("Animation exceeds the limit. Increase the file budget or choose a shorter animation.");
+  const plan=timeline(src.frames,edit);plan.dither=!!edit.dither;plan.edit=edit;
+  if(edit.smooth||edit.brightness||edit.contrast||edit.saturation||edit.warmth||edit.hue)plan.edited=true;
+  const original=!plan.dither&&!plan.edited&&maxColors===256&&src.kind==="gif"&&!crop&&src.width<=max&&src.height<=max&&src.frames.every(f=>f.dispose<=2)?file:null;
+  const converted=await convert(src,max,notify,crop,maxColors,plan,alive);
+  const best=choose(original,converted,budget);
+  if(!best)throw Error("Not enough space. Trim frames, lower FPS or reduce colors.");
+  const geo=best.blob===original?{w:src.width,h:src.height}:outputGeometry(src,max,crop);
+  return {...best,...geo,count:plan.count,duration:best.blob===original?src.frames.reduce((a,f)=>a+f.delay,0):plan.duration};
 }
 async function fit(...args){return (await prepare(...args)).blob;}
 async function uploadParts(url,blob,filename,notify){
@@ -315,19 +431,120 @@ async function uploadParts(url,blob,filename,notify){
     }
   }
 }
-return {uploadParts,prepare,choose,fit,reader,decode,encode,writer,webpReader,webpFrameBlob,readSource,cropRect,outputGeometry};
+return {adjust,player,timeline,uploadParts,prepare,choose,fit,reader,decode,encode,writer,webpReader,webpFrameBlob,readSource,cropRect,outputGeometry};
 })();
 if(typeof document!=="undefined")window.AAPGif.setupEditor=function(form){
   const $=id=>document.getElementById(id);
-  const input=form.elements.gif,mode=$("gifMode"),max=$("gifMax"),preview=$("gifPreview"),stage=$("gifStage"),image=$("gifImage"),
+  const input=form.elements.gif,mode=form.elements.framing,dither=$("gifDither"),preview=$("gifPreview"),stage=$("gifStage"),image=$("gifImage"),
     box=$("gifCropBox"),handle=$("gifCropHandle"),controls=$("gifCropControls"),size=$("gifCropSize"),x=$("gifCropX"),y=$("gifCropY"),
     info=$("gifInfo"),progress=$("uploadProgress"),button=$("gifUploadButton"),slot=$("uploadSlot");
-  let source=null,file=null,crop=null,url=null,revision=0,drag=null,busy=false;
+  let source=null,file=null,crop=null,original=null,encoded=null,revision=0,drag=null,busy=false;
   button.disabled=true;
-  function revoke(){if(url){URL.revokeObjectURL(url);url=null;}image.removeAttribute("src");}
+  function revoke(){original?.close();encoded?.close();original=encoded=null;result.hidden=true;image.hidden=true;summary.textContent="";}
+  const result=$("gifResult"),summary=$("gifSummary"),start=$("gifStart"),end=$("gifEnd"),fps=$("gifFps"),speed=$("gifSpeed");
+  let timer,generation=0,plan=null,held=null,comparing=false;
+  const smooth=$("gifSmooth"),grade=$("grade"),still=document.createElement("canvas"),sliders={};
+  still.width=still.height=160;still.hidden=true;still.className="still";$("gradeSliders").before(still);
+  const fields=[["brightness","Brightness",80],["contrast","Contrast",80],["saturation","Saturation",100],["warmth","Warmth",100],["hue","Hue",180]];
+  function corrections(){
+    const edit={smooth:smooth.checked};
+    for(const [key] of fields)edit[key]=+sliders[key].value;
+    return edit;
+  }
+  function sample(){
+    if(!grade.open||!source||image.hidden)return;
+    const c=still.getContext("2d",{willReadFrequently:true}),g=AAPGif.outputGeometry(source,160,mode.value==="crop"?crop:null);
+    still.hidden=false;c.fillStyle="#000";c.fillRect(0,0,160,160);
+    c.drawImage(image,g.x,g.y,g.sw,g.sh,(160-g.w)/2,(160-g.h)/2,g.w,g.h);
+    if(!comparing){
+      const frame=c.getImageData(0,0,160,160);
+      AAPGif.adjust(frame.data,160,160,corrections());c.putImageData(frame,0,0);
+    }
+  }
+  for(const [key,name,max] of fields){
+    const label=document.createElement("label"),out=document.createElement("output"),slider=document.createElement("input");
+    slider.type="range";slider.min=-max;slider.max=max;slider.value=0;sliders[key]=slider;
+    label.append(name,out,slider);$("gradeSliders").append(label);
+    slider.oninput=()=>{out.value=slider.value+(key==="hue"?"°":"");schedule()};
+    out.value="0";
+  }
+  grade.addEventListener("toggle",sample);
+  $("resetGrade").onclick=()=>{for(const slider of Object.values(sliders)){slider.value=0;slider.previousElementSibling.value="0";}schedule()};
+  const compare=$("compare");
+  compare.onpointerdown=e=>{compare.setPointerCapture(e.pointerId);comparing=true;original?.pause();sample()};
+  compare.onlostpointercapture=()=>{comparing=false;sample();if(held===null&&plan)original?.resume()};
+  function hold(e){
+    if(!source||busy||held!==null)return;
+    held=e.pointerId;original?.pause();encoded?.pause();sample();
+  }
+  function release(e){
+    if(held!==e.pointerId)return;
+    held=null;
+    if(!plan)schedule();else{original?.resume();encoded?.resume();}
+  }
+  for(const slider of [size,x,y,$("trimLeft"),$("trimRight"),...Object.values(sliders)]){
+    slider.addEventListener("pointerdown",hold);
+    slider.addEventListener("lostpointercapture",release);
+  }
+  for(const evt of ["pointerup","pointercancel"])window.addEventListener(evt,release);
+  window.addEventListener("blur",()=>{if(held!==null)release({pointerId:held})});
+  const kb=b=>(b/1024).toFixed(1)+" KiB";
+  function invalidate(){
+    clearTimeout(timer);generation++;plan=null;button.disabled=true;
+    encoded?.pause();summary.textContent="";
+  }
+  function schedule(){
+    invalidate();if(!file||!source||busy)return;
+    sample();
+    if(held!==null){progress.textContent="Paused";return;}
+    const token=generation,alive=()=>generation===token;
+    progress.textContent="Calculating…";
+    timer=setTimeout(async()=>{
+      try{
+        const budget=Number(form.dataset.budget);
+        const edit={...corrections(),start:+start.value,end:+end.value,fps:+fps.value,dither:dither.checked,speed:+speed.value};
+        const ready=await AAPGif.prepare(file,240,m=>{if(alive())progress.textContent=m},
+          mode.value==="crop"?{...crop}:null,source,budget,+$("gifColors").value,edit,alive);
+        if(!alive())return;
+        const parsed=AAPGif.reader(await ready.blob.arrayBuffer());
+        if(!alive())return;
+        plan=ready;encoded?.close();encoded=AAPGif.player(parsed,result,e=>progress.textContent=e.message);
+        if(held===null){encoded.resume();if(!comparing)original?.resume();}
+        const block=Number(form.dataset.block)||4096;
+        const left=Math.max(0,budget-Math.ceil(plan.blob.size/block)*block);
+        summary.textContent=plan.w+" × "+plan.h+" · "+plan.count+" frames · "+(plan.duration/1000).toFixed(2)+" s · "+
+          (1000*plan.count/plan.duration).toFixed(1)+" fps · "+kb(plan.blob.size)+" · ~"+kb(left)+" available after upload";
+        button.disabled=false;progress.textContent="";
+      }catch(e){if(alive()){progress.textContent=e.message;if(held===null)original?.resume();}}
+    },280);
+  }
+  const trim=$("gifTrim"),rail=$("trimRail"),left=$("trimLeft"),right=$("trimRight");
+  function syncRange(field,commit=false){
+    if(!source||busy)return;
+    const count=source.frames.length;
+    const low=field===start||field===left;
+    if(!commit&&!field.value){invalidate();return;}
+    const v=field.value?Math.round(+field.value):+(low?left:right).value;
+    if(low)start.value=Math.max(1,Math.min(+right.value-1,v));
+    else end.value=Math.min(count,Math.max(+left.value+1,v));
+    left.value=start.value;right.value=end.value;
+    const span=Math.max(1,count-2);
+    rail.style.setProperty("--lo","calc((100% - 26px) * "+((+left.value-1)/span)+")");
+    rail.style.setProperty("--hi","calc(26px + (100% - 26px) * "+((+right.value-2)/span)+")");
+    schedule();
+  }
+  for(const field of [left,right])field.addEventListener("input",()=>syncRange(field));
+  for(const field of [start,end]){
+    field.addEventListener("input",()=>{
+      if(field.validity.valid&&+start.value<+end.value)syncRange(field);
+      else invalidate();
+    });
+    field.addEventListener("change",()=>syncRange(field,true));
+  }
+  for(const field of [fps,speed,dither,smooth,$("gifColors")])field.addEventListener("input",schedule);
   function redraw(){
     if(!source)return;
-    crop=AAPGif.cropRect(source,crop);
+    schedule();crop=AAPGif.cropRect(source,crop);
     const active=mode.value==="crop";
     box.hidden=controls.hidden=!active;
     size.max=Math.min(source.width,source.height);size.value=crop.size;
@@ -335,11 +552,11 @@ if(typeof document!=="undefined")window.AAPGif.setupEditor=function(form){
     y.max=source.height-crop.size;y.value=crop.y;
     Object.assign(box.style,{left:100*crop.x/source.width+"%",top:100*crop.y/source.height+"%",
       width:100*crop.size/source.width+"%",height:100*crop.size/source.height+"%"});
-    const g=AAPGif.outputGeometry(source,Number(max.value),active?crop:null);
+    const g=AAPGif.outputGeometry(source,240,active?crop:null);
     info.textContent=source.width+" x "+source.height+" / "+source.frames.length+" frames / "+(active?"Crop "+crop.size+" x "+crop.size+" at "+crop.x+", "+crop.y+" / ":"Output ")+g.w+" x "+g.h;
   }
   input.addEventListener("change",async()=>{
-    const token=++revision;source=null;file=null;crop=null;drag=null;preview.hidden=true;button.disabled=true;revoke();info.textContent="";progress.textContent="";
+    held=null;still.hidden=true;invalidate();const token=++revision;source=null;file=null;crop=null;drag=null;trim.hidden=preview.hidden=true;button.disabled=true;revoke();info.textContent="";progress.textContent="";
     const chosen=input.files[0];if(!chosen)return;
     progress.textContent="Checking animation...";
     try{
@@ -347,10 +564,13 @@ if(typeof document!=="undefined")window.AAPGif.setupEditor=function(form){
       file=chosen;source=parsed;const side=Math.min(source.width,source.height);
       crop={x:Math.floor((source.width-side)/2),y:Math.floor((source.height-side)/2),size:side};
       stage.style.width=Math.min(540,320*source.width/source.height)+"px";
-      url=URL.createObjectURL(file);image.src=url;preview.hidden=false;redraw();button.disabled=false;progress.textContent="";
+      original=AAPGif.player(source,image,e=>progress.textContent=e.message);original.resume();preview.hidden=false;trim.hidden=false;
+      left.max=start.max=source.frames.length-1;right.max=end.max=source.frames.length;
+      left.value=start.value=1;right.value=end.value=end.max;
+      rail.hidden=source.frames.length===2;syncRange(left);redraw();
     }catch(e){if(token===revision)progress.textContent=e.message;}
   });
-  mode.addEventListener("change",redraw);max.addEventListener("change",redraw);
+  for(const radio of mode)radio.addEventListener("change",redraw);
   size.addEventListener("input",()=>{
     if(!source||busy)return;
     const side=Number(size.value);crop={size:side,x:crop.x+(crop.size-side)/2,y:crop.y+(crop.size-side)/2};redraw();
@@ -363,7 +583,7 @@ if(typeof document!=="undefined")window.AAPGif.setupEditor=function(form){
   box.addEventListener("pointerdown",e=>{
     if(!source||busy||mode.value!=="crop")return;
     const r=stage.getBoundingClientRect();if(!r.width||!r.height)return;
-    drag={id:e.pointerId,x:e.clientX,y:e.clientY,c:{...crop},resize:e.target===handle,sx:source.width/r.width,sy:source.height/r.height};
+    hold(e);drag={id:e.pointerId,x:e.clientX,y:e.clientY,c:{...crop},resize:e.target===handle,sx:source.width/r.width,sy:source.height/r.height};
     box.setPointerCapture(e.pointerId);e.preventDefault();
   });
   box.addEventListener("pointermove",e=>{
@@ -374,26 +594,18 @@ if(typeof document!=="undefined")window.AAPGif.setupEditor=function(form){
     }else crop={...drag.c,x:drag.c.x+dx,y:drag.c.y+dy};
     redraw();
   });
-  for(const event of ["pointerup","pointercancel","lostpointercapture"])box.addEventListener(event,()=>drag=null);
+  for(const event of ["pointerup","pointercancel","lostpointercapture"])box.addEventListener(event,e=>{drag=null;release(e)});
   form.addEventListener("submit",async e=>{
-    e.preventDefault();if(busy||!source||!file)return;busy=true;
-    const selected=mode.value==="crop"?{...crop}:null,target=Number(max.value),targetSlot=slot.value;
-    const fields=[input,mode,max,slot,size,x,y,button,$("gifResetCrop"),$("gifBudget"),$("gifColors")];fields.forEach(el=>el.disabled=true);
+    e.preventDefault();if(busy||!plan)return;
+    busy=true;const targetSlot=slot.value,blob=plan.blob;
+    const fields=Array.from(form.elements);fields.forEach(el=>el.disabled=true);
     try{
-      progress.textContent="Preparing animation...";
-      const budget=Number(form.dataset.budget);
-      const plan=await AAPGif.prepare(file,target,msg=>progress.textContent=msg,selected,source,Math.min(budget,Number($("gifBudget").value)*1024),Number($("gifColors").value));
-      const {blob,name,w,h}=plan;
-      const kb=b=>(b/1024).toFixed(1)+" KiB";
-      const summary=plan.options.map(o=>o.name+" "+(o.blob.size>800*1024?">800 KiB":kb(o.blob.size))).join(" / ");
-      progress.textContent=summary;
-      if(!confirm(summary+"\n\nUpload "+name+" "+w+"x"+h+" ("+kb(blob.size)+") to slot "+targetSlot+"?\nEstimated free budget afterwards: "+kb(budget-blob.size)))throw Error("Cancelled. "+summary);
-      progress.textContent="Uploading "+name+" "+kb(blob.size)+"...";
+      progress.textContent="Uploading "+kb(blob.size)+"…";
       await AAPGif.uploadParts(form.action+"&slot="+encodeURIComponent(targetSlot),blob,"animation.gif",msg=>progress.textContent=msg);
       progress.textContent="100% saved in slot "+targetSlot+" ("+kb(blob.size)+"). ";
       const link=document.createElement("a");link.href="/album";link.textContent="Refresh album";progress.appendChild(link);
     }catch(err){progress.textContent=err.message;busy=false;fields.forEach(el=>el.disabled=false);}
   });
-  window.addEventListener("pagehide",revoke,{once:true});
+  window.addEventListener("pagehide",e=>{if(!e.persisted){invalidate();revoke();}});
 };
 )AAPJS";

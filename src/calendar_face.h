@@ -83,6 +83,10 @@ inline void label(Adafruit_GFX& g,int x,int y,const char* p,uint16_t color,int s
 inline void center(Adafruit_GFX& g,int x,int y,const char* s,uint16_t c,int sx=1,int sy=1){
   label(g,x-width(s,sx)/2,y,s,c,sx,sy);
 }
+static bool english=false;
+inline const char* tr(const char* ru,const char* en){return english?en:ru;}
+static const char* const MONTH_EN[]={"January","February","March","April","May","June","July","August","September","October","November","December"};
+static const char* const SHORT_EN[]={"MO","TU","WE","TH","FR","SA","SU"};
 static const char* const MONTHS[]={"января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"};
 static const char* const SHORT[]={"ПН","ВТ","СР","ЧТ","ПТ","СБ","ВС"};
 static const char* const LONG[]={"ПОНЕДЕЛЬНИК","ВТОРНИК","СРЕДА","ЧЕТВЕРГ","ПЯТНИЦА","СУББОТА","ВОСКРЕСЕНЬЕ"};
@@ -153,7 +157,122 @@ inline void diamond(Adafruit_GFX& g,float angle,int length,int tail,int half){
   int rx=cx-lroundf(c*half),ry=cy-lroundf(s*half);
   g.fillTriangle(tx,ty,lx,ly,rx,ry,1); g.fillTriangle(bx,by,lx,ly,rx,ry,1);
 }
-struct Weather { bool valid=false; int temp=0, low=0, high=0, code=-1, humidity=-1; float wind=-1; bool day=true; uint32_t updated=0, revision=0; };
+// Scale the existing four-bit coverage masks, one scanline at a time.
+inline void metric(Adafruit_ST7789& t,int cx,int y,const char* text,uint16_t color,int cap,int height=20){
+  WeatherText l;
+  while(*text&&l.add(weatherGlyph(nextChar(text)),112)){}
+  if(!l.width)return;
+  const int w=std::min(cap,(l.width*height+8)/16);
+  uint8_t alpha[113];uint16_t pixels[112];aap_spi::NativeStream stream;
+  t.startWrite();t.setAddrWindow(cx-w/2,y,w,height);
+  for(int j=0;j<height;j++){
+    int p=0,sy=j*16/height;
+    for(int k=0;k<l.count;k++){
+      const auto& g=*l.glyph[k];
+      for(int a=0;a<g.width;a++){
+        uint8_t byte=sy<g.height?pgm_read_byte(g.bits+sy*((g.width+1)/2)+a/2):0;
+        alpha[p++]=(a&1)?byte&15:byte>>4;
+      }
+    }
+    alpha[p]=0;
+    for(int i=0;i<w;i++){
+      int u=i*l.width*16/w,k=u>>4,f=u&15;
+      pixels[i]=glow((alpha[k]*(16-f)+alpha[k+1]*f+8)>>4,color);
+    }
+    stream.append(pixels,w);
+  }
+  stream.finish();t.endWrite();
+}
+inline void temperature(Adafruit_ST7789& t,int value,int cy){
+  // Use native 4-bit dial masks, no upsampling or framebuffer.
+  char b[12];snprintf(b,sizeof b,"%d",std::abs(value));
+  int w=value<0?8:0;
+  for(const char* p=b;*p;p++)w+=DIAL_DIGIT[*p-'0'].width+1;
+  if(w>41){snprintf(b,sizeof b,"%d°",value);metric(t,56,cy-14,b,WHITE,47,28);return;}
+  int x=56-(w+7)/2;
+  if(value<0){t.fillRect(x,cy-1,6,2,WHITE);x+=8;}
+  for(const char* p=b;*p;p++){
+    const auto& g=DIAL_DIGIT[*p-'0'];
+    uint16_t row[16];aap_spi::NativeStream stream;
+    t.startWrite();t.setAddrWindow(x,cy-g.height/2,g.width,g.height);
+    for(int j=0;j<g.height;j++){
+      for(int k=0;k<g.width;k++){
+        uint8_t a=pgm_read_byte(g.bits+j*((g.width+1)/2)+k/2);
+        row[k]=glow((k&1)?a&15:a>>4,WHITE);
+      }
+      stream.append(row,g.width);
+    }
+    stream.finish();
+    t.endWrite();x+=g.width+1;
+  }
+  t.drawCircle(x+2,cy-8,2,WHITE);
+}
+// Meteorological bearing: the tip points to the source, north is up.
+inline void compass(Adafruit_GFX& t,int x,int y,int bearing,int r=9){
+  t.drawCircle(x,y,r,0x236b);
+  t.drawPixel(x,y-r,WHITE);
+  if(bearing<0){t.drawFastHLine(x-3,y,7,MUTED);return;}
+  float a=bearing*0.017453293f;
+  float u=sinf(a),v=-cosf(a);
+  int dx=lroundf(u*(r-1)),dy=lroundf(v*(r-1));
+  int bx=lroundf(v*5),by=lroundf(-u*5);
+  // One arrowhead and a blunt shaft. North is at the top.
+  int tx=x-lroundf(u*(r-3)),ty=y-lroundf(v*(r-3));
+  for(int i=-1;i<=1;i++){
+    int sx=lroundf(v*i),sy=lroundf(-u*i);
+    t.drawLine(tx+sx,ty+sy,x+sx,y+sy,0x5ff6);
+  }
+  t.fillTriangle(x+dx,y+dy,x+bx,y+by,x-bx,y-by,0x5ff6);
+  t.fillCircle(x,y,1,0x5ff6);
+}
+inline const char* windLabel(int degrees){
+  static const char* const names[]={"С","СВ","В","ЮВ","Ю","ЮЗ","З","СЗ"};
+  static const char* const en[]={"N","NE","E","SE","S","SW","W","NW"};
+  return degrees<0?"":(english?en:names)[((degrees*2+45)/90)%8];
+}
+inline void thermometer(Adafruit_GFX& t,int x,int y,uint16_t c){
+  t.drawRoundRect(x-2,y-7,5,12,2,c);
+  t.drawFastVLine(x,y-3,9,c);t.fillCircle(x,y+5,3,c);
+  t.drawPixel(x-1,y+4,WHITE);
+}
+inline void barometer(Adafruit_GFX& t,int x,int y){
+  t.drawCircle(x,y,8,0xda9f);t.drawCircle(x,y,7,0x7131);
+  for(int i=-2;i<=2;++i){
+    float a=i*0.78539816f;
+    t.drawPixel(x+lroundf(6*sinf(a)),y-lroundf(6*cosf(a)),WHITE);
+  }
+  t.drawLine(x-2,y+2,x+4,y-4,WHITE);t.fillCircle(x,y,1,0xfdbf);
+}
+inline void symbol(Adafruit_GFX& t,int x,int y,int code,bool day){
+  if(code<=2){
+    if(day){
+      for(int k=0;k<8;k++){
+        float a=k*0.78539816f;
+        t.drawLine(x+lroundf(cosf(a)*10),y+lroundf(sinf(a)*10),x+lroundf(cosf(a)*13),y+lroundf(sinf(a)*13),0xfd40);
+      }
+      t.fillCircle(x,y,8,0xff00);t.fillCircle(x-1,y-1,6,0xffc5);
+    }else{t.fillCircle(x,y,10,0xffb5);t.fillCircle(x+4,y-4,9,BLACK);}
+  }
+  if(code<2)return;
+  t.fillCircle(x-8,y,5,0xb6df);t.fillCircle(x,y-3,8,0xefbf);
+  t.fillCircle(x+8,y,5,0xc71f);t.fillRoundRect(x-13,y,26,6,3,0x9dff);
+  if(code==45||code==48){
+    t.drawFastHLine(x-11,y+8,22,WHITE);t.drawFastHLine(x-6,y+11,16,CYAN);
+  }else if(code>=95){
+    t.fillTriangle(x,y+2,x+6,y+2,x-4,y+10,0xff60);
+    t.fillTriangle(x-2,y+7,x+4,y+7,x-2,y+15,AMBER);
+  }else if(code>=51){
+    for(int j=-1;j<2;j++){
+      int a=x+j*8;
+      if((code>=71&&code<=77)||code==85||code==86){
+        t.drawFastHLine(a-2,y+10,5,WHITE);t.drawFastVLine(a,y+8,5,CYAN);
+      }else{
+        t.drawLine(a,y+7,a-2,y+12,0x047f);t.drawLine(a+1,y+7,a-1,y+12,CYAN);
+      }
+    }
+  }
+}
+struct Weather { bool valid=false; int temp=0, low=0, high=0, code=-1, humidity=-1; int direction=-1,pressure=-1; float wind=-1; bool day=true; uint32_t updated=0, revision=0; };
 class CalendarFace {
   // The calendar and GIF player never render together. Return the two
   // monochrome canvases (~5.3 KiB plus object overhead) to the heap off-clock.
@@ -164,7 +283,7 @@ class CalendarFace {
   uint32_t dialPixels=0;
   void heading(Adafruit_ST7789& t,const tm& d,const String& ip){
     t.fillRect(0,0,225,25,BLACK);
-    char date[48]; snprintf(date,sizeof date,"%d %s %d",d.tm_mday,MONTHS[d.tm_mon],d.tm_year+1900);
+    char date[48]; snprintf(date,sizeof date,"%d %s %d",d.tm_mday,(english?MONTH_EN:MONTHS)[d.tm_mon],d.tm_year+1900);
     // Keep both a full Russian date and a readable tiny IP without overlap.
     label(t,9,7,date,WHITE,1,2);
     label(t,215-width(ip.c_str()),11,ip.c_str(),GREEN);
@@ -191,7 +310,7 @@ class CalendarFace {
       int elapsed=i<today?28:i==today?seconds*28/86400:0;
       if(elapsed) t.fillRect(x+1,29,elapsed,26,filled);
       if(i<5)t.drawRect(x,28,30,28,0x2104);
-      center(t,x+15,33,SHORT[i],i>=5?AMBER:WHITE);
+      center(t,x+15,33,(english?SHORT_EN:SHORT)[i],i>=5?AMBER:WHITE);
       tm date=d; date.tm_mday+=i-today; date.tm_hour=12; date.tm_isdst=-1;
       mktime(&date);
       char n[12]; snprintf(n,sizeof n,"%d",date.tm_mday);
@@ -201,89 +320,69 @@ class CalendarFace {
   }
   void month(Adafruit_ST7789& t,const tm& d){
     int n=daysInMonth(d);
-    t.fillRect(9,219,222,13,BLACK);
+    // Software alpha blend over the real day colors. Keep both edges of
+    // the selected day visible even when the final two digits overlap it.
+    uint16_t band[222]={};
     for(int i=0;i<n;++i){
-      int x=9+i*222/n,w=9+(i+1)*222/n-x-1;
       int wd=(d.tm_wday-d.tm_mday+i+36)%7;
       bool weekend=wd==0||wd==6;
-      uint16_t color=i+1==d.tm_mday?RED:i+1<d.tm_mday?(weekend?0xc386:0x8c92):(weekend?0x51c4:WEEK);
-      t.fillRect(x,219,w,13,color);
-      if(weekend&&i+1==d.tm_mday)t.fillRect(x,230,w,2,AMBER);
+      uint16_t c=i+1==d.tm_mday?RED:i+1<d.tm_mday?(weekend?0xc386:0x8c92):(weekend?0x51c4:WEEK);
+      int a=i*222/n,b=(i+1)*222/n;
+      for(int k=a;k<b-1;k++)band[k]=c;
+      t.fillRect(9+a,219,b-a-1,13,c);
+      t.drawFastVLine(9+b-1,219,13,BLACK);
+      if(weekend&&i+1==d.tm_mday)t.fillRect(9+a,230,b-a-1,2,AMBER);
     }
-    char s[32]; snprintf(s,sizeof s,"%d / %d",d.tm_mday,n);
-    static const uint8_t tiny[11][5]={{7,5,5,5,7},{2,6,2,2,7},{7,1,7,4,7},{7,1,7,1,7},{5,5,7,1,1},{7,4,7,1,7},{7,4,7,5,7},{7,1,2,2,2},{7,5,7,5,7},{7,5,7,1,7},{1,1,2,4,4}};
-    int w=strlen(s)*4-1, x=120-w/2;
-    t.fillRect(x-1,222,w+2,7,BLACK);
-    for(const char* p=s;*p;++p,x+=4){
-      int glyph=*p>='0'&&*p<='9'?*p-'0':*p=='/'?10:-1;
-      if(glyph>=0)for(int y=0;y<5;++y)for(int k=0;k<3;++k)
-        if(tiny[glyph][y]&(4>>k))t.drawPixel(x+k,223+y,WHITE);
+    const auto& left=weatherGlyph('0'+n/10);
+    const auto& right=weatherGlyph('0'+n%10);
+    int w=left.width+right.width,top=16,bottom=0;
+    auto coverage=[&](int k,int y){
+      const auto& g=k<left.width?left:right;
+      if(k>=left.width)k-=left.width;
+      const uint8_t v=pgm_read_byte(g.bits+y*((g.width+1)/2)+k/2);
+      return (k&1)?v&15:v>>4;
+    };
+    for(int y=0;y<16;++y)for(int k=0;k<w;k++)if(coverage(k,y)>3){
+      top=std::min(top,y);bottom=std::max(bottom,y);
+    }
+    for(int j=0;j<=bottom-top;j++)for(int k=0;k<w;k++){
+      int col=221-w+k,alpha=coverage(k,top+j);
+      uint16_t bg=band[col];
+      if(bg!=RED)bg=glow(10,bg);
+      t.drawPixel(9+col,225-(bottom-top)/2+j,glow(15-alpha,bg)+glow(alpha,WHITE));
     }
   }
   void weather(Adafruit_ST7789& t,const Weather& w,const char* city){
-    t.fillRect(0,64,81,141,BLACK);
-    // Anti-aliased city name; wrap at a glyph boundary if needed.
+    t.fillRect(0,63,81,153,BLACK);
     WeatherText first,second;
     bool wrap=false;const char* p=city;
-    while(*p){const auto& g=weatherGlyph(nextChar(p));
-      if(!wrap&&!first.add(g,76))wrap=true;
-      else if(!wrap)continue;
-      if(!second.add(g,76))break;
+    while(*p){
+      const auto& g=weatherGlyph(nextChar(p));
+      if(!wrap&&first.add(g,78))continue;
+      wrap=true;if(!second.add(g,78))break;
     }
-    drawWeatherLine(t,first,40-first.width/2,64,WHITE);
-    if(second.count)drawWeatherLine(t,second,40-second.width/2,77,WHITE);
-    if(w.valid){
-      if(!second.count&&w.code<=2){
-        if(w.day){
-          t.fillCircle(39,99,8,AMBER);
-          for(int i=0;i<8;++i){float a=i*0.78539816f;
-            t.drawLine(39+lroundf(cosf(a)*11),99+lroundf(sinf(a)*11),
-                       39+lroundf(cosf(a)*14),99+lroundf(sinf(a)*14),AMBER);}
-        }else{t.fillCircle(39,99,10,WHITE);t.fillCircle(44,94,9,BLACK);}
-      }
-      if(!second.count&&w.code>=2){
-        uint16_t cloud=0xbdf7;
-        t.fillCircle(29,101,6,cloud);t.fillCircle(39,96,9,cloud);
-        t.fillCircle(48,100,7,cloud);t.fillRoundRect(25,101,29,8,4,cloud);
-        if(w.code>=51){
-          for(int i=0;i<3;++i){int x=29+i*10;
-            if(w.code>=71&&w.code<=77){t.drawFastHLine(x-2,112,5,WHITE);t.drawFastVLine(x,110,5,WHITE);}
-            else t.drawLine(x,110,x-3,115,CYAN);
-          }
-          if(w.code>=95)t.fillTriangle(40,105,35,117,45,110,AMBER);
-        }
-      }
-      char temp[16];
-      snprintf(temp,sizeof temp,"%d",w.temp);
-      int sx=width(temp,3)+8>72?2:3;
-      int x=39-(width(temp,sx)+8)/2;
-      label(t,x,119,temp,WHITE,sx,3);
-      t.drawCircle(x+width(temp,sx)+3,122,3,WHITE);
-    }else{
-      if(!second.count)center(t,39,95,"--",MUTED,2,2);
-      center(t,39,119,"--",WHITE,3,3);
-    }
-    // Four compact pictograms: low, high, relative humidity and wind.
-    for(int i=0;i<2;++i){
-      int y=146+i*16;uint16_t color=i?0xfa85:CYAN;
-      t.drawRoundRect(7,y,5,9,2,color);t.fillCircle(9,y+10,3,color);
-      t.drawFastVLine(9,y+2,8,color);
-      t.drawLine(18,y+3,18,y+10,color);
-      if(i){t.drawLine(15,y+6,18,y+3,color);t.drawLine(18,y+3,21,y+6,color);}
-      else{t.drawLine(15,y+7,18,y+10,color);t.drawLine(18,y+10,21,y+7,color);}
-    }
-    t.fillTriangle(8,185,19,185,13,177,CYAN);t.fillCircle(13,185,5,CYAN);
-    t.drawFastHLine(7,194,13,CYAN);t.drawFastHLine(5,198,16,CYAN);t.drawFastHLine(8,202,9,CYAN);
-    t.drawPixel(20,193,CYAN);t.drawPixel(21,195,CYAN);t.drawPixel(21,199,CYAN);
-    char lo[16]="--",hi[16]="--",humidity[16]="--",wind[24]="--";
-    if(w.valid){
-      snprintf(lo,sizeof lo,"%d°",w.low);snprintf(hi,sizeof hi,"%d°",w.high);
-      if(w.humidity>=0)snprintf(humidity,sizeof humidity,"%d%%",w.humidity);
-      if(w.wind>=10)snprintf(wind,sizeof wind,"%.0f м/с",w.wind);
-      else if(w.wind>=0)snprintf(wind,sizeof wind,"%.1f м/с",w.wind);
-    }
-    weatherText(t,26,142,lo,WHITE,53);weatherText(t,26,158,hi,WHITE,53);
-    weatherText(t,26,174,humidity,WHITE,53);weatherText(t,26,190,wind,WHITE,53);
+    drawWeatherLine(t,first,40-first.width/2,63,CYAN);
+    if(second.count)drawWeatherLine(t,second,40-second.width/2,78,CYAN);
+    if(!w.valid){metric(t,40,120,"--",MUTED,62,28);return;}
+    char b[32];
+    int cy=second.count?108:99;
+    symbol(t,16,cy,w.code,w.day);
+    temperature(t,w.temp,cy);
+    if(w.wind>=0)snprintf(b,sizeof b,w.wind<10?"%.1f":"%.0f",w.wind);
+    else strcpy(b,"--");
+    const int from=w.wind>0?w.direction:-1;
+    compass(t,12,128,from,7);
+    metric(t,12,135,windLabel(from),0x5ff6,21,12);
+    metric(t,40,124,b,WHITE,32,21);metric(t,68,128,tr("м/с","m/s"),0x47f3,23,15);
+    t.fillTriangle(6,157,18,157,12,147,CYAN);t.fillCircle(12,157,6,CYAN);
+    t.fillCircle(10,156,2,WHITE);
+    if(w.humidity>=0)snprintf(b,sizeof b,"%d%%",w.humidity);else strcpy(b,"--");
+    metric(t,49,144,b,WHITE,56,22);
+    if(w.pressure>0)snprintf(b,sizeof b,"%d",w.pressure);else strcpy(b,"--");
+    barometer(t,12,177);metric(t,49,166,b,WHITE,55,22);
+    thermometer(t,6,199,CYAN);thermometer(t,46,199,0xfa48);
+    snprintf(b,sizeof b,"%d°",w.low);metric(t,25,190,b,CYAN,30,18);
+    snprintf(b,sizeof b,"%d°",w.high);metric(t,65,190,b,0xfb87,30,18);
   }
   void face(Adafruit_ST7789& t,const tm& d,bool full){
     GFXcanvas1& dial=*dialCanvas;
@@ -306,7 +405,7 @@ class CalendarFace {
       int nx=74+lroundf((r-12)*s),ny=67-lroundf((r-12)*c);
       glyphs[glyphCount++]=place(DIAL_HOUR[i==0?11:i-1],nx,ny);
     }
-    glyphs[glyphCount++]=place(DIAL_DAY[(d.tm_wday+6)%7],74,36);
+    glyphs[glyphCount++]=place((english?DIAL_EN:DIAL_DAY)[(d.tm_wday+6)%7],74,36);
     char hhmm[6];strftime(hhmm,sizeof hhmm,"%H:%M",&d);
     int total=0;for(int i=0;i<5;++i)total+=DIAL_DIGIT[hhmm[i]==':'?10:hhmm[i]-'0'].width+2;
     int bx=74-(total-2)/2;

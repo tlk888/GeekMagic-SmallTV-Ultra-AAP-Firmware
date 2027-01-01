@@ -15,7 +15,11 @@
 
 #include "extra_screens.h"
 
-#define AAP_VERSION "0.4.33"
+#define AAP_VERSION "0.4.34"
+#define AAP_HEAD "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>" \
+ "<meta name='theme-color' content='#eef4fa'><meta name='apple-mobile-web-app-capable' content='yes'><meta name='mobile-web-app-capable' content='yes'>" \
+ "<meta name='apple-mobile-web-app-title' content='SmallTV'><link rel='apple-touch-icon' href='/icon192.png'><link rel='manifest' href='/app.webmanifest'>" \
+ "<script defer src='/mobile.js?v=" AAP_UI_HASH "'></script>"
 
 namespace {
 constexpr char PRODUCT[] = "GeekMagic SmallTV Ultra AAP Custom Firmware";
@@ -35,14 +39,15 @@ constexpr uint32_t KEEP_AP_MS = 5000;
 constexpr uint32_t DISPLAY_MAGIC = 0x41415032;
 constexpr int DISPLAY_CONFIG_OFFSET = 128;
 constexpr uint8_t BRIGHTNESS_MIN = 10, BRIGHTNESS_MAX = 75;
-constexpr uint8_t MODE_CLOCK=0, MODE_SYSTEM=1, MODE_FORECAST=3, MODE_MONTH=4, MODE_GIF=5, MODE_CAROUSEL=6;
-bool modeValid(uint8_t mode){return mode<=MODE_CAROUSEL&&mode!=2&&mode!=MODE_MONTH;}
+constexpr uint8_t MODE_CLOCK=0, MODE_SYSTEM=1, MODE_FORECAST=3, MODE_MONTH=4, MODE_GIF=5, MODE_CAROUSEL=6, MODE_DAILY=7, MODE_SKY=8;
+bool modeValid(uint8_t mode){return mode<=MODE_SKY&&mode!=2&&mode!=MODE_MONTH;}
 const char* modeName(uint8_t mode){
-  switch(mode){case MODE_CLOCK:return "calendar";case MODE_SYSTEM:return "system";case MODE_FORECAST:return "forecast";case MODE_MONTH:return "month";case MODE_GIF:return "gif";case MODE_CAROUSEL:return "carousel";default:return "unknown";}
+  switch(mode){case MODE_CLOCK:return "calendar";case MODE_SYSTEM:return "system";case MODE_SKY:return "sky";case MODE_DAILY:return "daily";case MODE_FORECAST:return "forecast";case MODE_MONTH:return "month";case MODE_GIF:return "gif";case MODE_CAROUSEL:return "carousel";default:return "unknown";}
 }
-constexpr uint8_t CAROUSEL_MODES[]={MODE_CLOCK,MODE_FORECAST,MODE_MONTH,MODE_GIF};
-// Keep the original bit positions in EEPROM; bit 2 was the removed calendar.
-constexpr uint8_t CAROUSEL_MASK=0x0b;
+constexpr uint8_t CAROUSEL_MODES[]={MODE_CLOCK,MODE_FORECAST,MODE_DAILY,MODE_GIF,MODE_SKY};
+constexpr unsigned CAROUSEL_COUNT=sizeof(CAROUSEL_MODES)/sizeof(CAROUSEL_MODES[0]);
+// Keep the original bit positions in EEPROM; bit 2 now selects the five-day forecast.
+constexpr uint8_t CAROUSEL_MASK=0x1f;
 constexpr int ALBUM_OFFSET=232;
 struct AlbumConfig {uint32_t magic;uint8_t slot,slideSeconds,gifSeconds,mask;uint32_t checksum;};
 constexpr uint32_t ALBUM_MAGIC=0x41415034;
@@ -81,7 +86,7 @@ uint32_t lastHeapSample=0;
 uint32_t albumChecksum(const AlbumConfig& c){return c.magic^(uint32_t(c.slot)<<24)^(uint32_t(c.slideSeconds)<<16)^(uint32_t(c.gifSeconds)<<8)^c.mask^0x75A12E90u;}
 void loadAlbum(){
   AlbumConfig c{};EEPROM.get(ALBUM_OFFSET,c);
-  if(c.magic==ALBUM_MAGIC&&c.checksum==albumChecksum(c)&&c.slot<=aap_gif::SLOTS&&c.slideSeconds>=5&&c.slideSeconds<=120&&c.gifSeconds>=5&&c.gifSeconds<=120&&c.mask>0&&c.mask<=15)albumConfig=c;
+  if(c.magic==ALBUM_MAGIC&&c.checksum==albumChecksum(c)&&c.slot<=aap_gif::SLOTS&&c.slideSeconds>=5&&c.slideSeconds<=120&&c.gifSeconds>=5&&c.gifSeconds<=120&&c.mask>0&&c.mask<=CAROUSEL_MASK)albumConfig=c;
   albumConfig.mask&=CAROUSEL_MASK;
   if(!albumConfig.mask)albumConfig.mask=1;
   albumConfig.checksum=albumChecksum(albumConfig);
@@ -105,7 +110,7 @@ struct Config {
 // Store display preferences after the unchanged 0.1.x Wi-Fi configuration.
 struct DisplayConfig {
   uint32_t magic;
-  uint8_t brightness, mode, zone, reserved;
+  uint8_t brightness, mode, zone, language;
   uint32_t checksum;
 };
 static_assert(sizeof(Config) <= DISPLAY_CONFIG_OFFSET, "Wi-Fi config must not overlap display settings");
@@ -215,9 +220,9 @@ void loadDisplayConfig() {
   else displayConfig.checksum = displayChecksum(displayConfig);
 }
 
-bool saveDisplayConfig(uint8_t brightness, uint8_t mode, uint8_t zone) {
-  if (displayConfig.brightness == brightness && displayConfig.mode == mode && displayConfig.zone == zone) return true;
-  DisplayConfig next{DISPLAY_MAGIC, brightness, mode, zone, 0, 0};
+bool saveDisplayConfig(uint8_t brightness, uint8_t mode, uint8_t zone, uint8_t language) {
+  if (displayConfig.brightness == brightness && displayConfig.mode == mode && displayConfig.zone == zone && displayConfig.language == language) return true;
+  DisplayConfig next{DISPLAY_MAGIC, brightness, mode, zone, language, 0};
   next.checksum = displayChecksum(next);
   EEPROM.put(DISPLAY_CONFIG_OFFSET, next);
   if (!EEPROM.commit()) return false;
@@ -239,10 +244,7 @@ void syncClock() {
 bool clockReady() { return time(nullptr) >= 1577836800; }
 
 void line(int y, const String& value, uint16_t color, uint8_t size = 1) {
-  tft.setCursor(12, y);
-  tft.setTextSize(size);
-  tft.setTextColor(color, ST77XX_BLACK);
-  tft.print(value);
+  aap_face::label(tft,12,y,value.c_str(),color,size,size);
 }
 
 void showStatus() {
@@ -254,28 +256,24 @@ void showStatus() {
   tft.fillScreen(ST77XX_BLACK);
   line(15, "AAP FIRMWARE", ST77XX_CYAN, 2);
   line(44, "GeekMagic SmallTV Ultra", ST77XX_WHITE);
-  line(61, String("Version ") + VERSION, ST77XX_WHITE);
-  line(83, online ? "LAN CONNECTED" : apActive ? "SETUP ACCESS POINT" : "CONNECTING...", online ? ST77XX_GREEN : ST77XX_YELLOW);
+  line(61, String(aap_face::tr("Версия ","Version ")) + VERSION, ST77XX_WHITE);
+  line(83, online ? aap_face::tr("СЕТЬ ПОДКЛЮЧЕНА","LAN CONNECTED") : apActive ? aap_face::tr("ТОЧКА ДОСТУПА","SETUP ACCESS POINT") : aap_face::tr("ПОДКЛЮЧЕНИЕ...","CONNECTING..."), online ? ST77XX_GREEN : ST77XX_YELLOW);
   if (apActive) line(100, String("WiFi: ") + apName, ST77XX_WHITE);
   line(118, ip, ST77XX_CYAN, 2);
   if (apActive) {
-    line(150, "Web login: aap", ST77XX_WHITE);
-    line(168, "Device password:", ST77XX_WHITE);
+    line(150, aap_face::tr("Логин: aap","Web login: aap"), ST77XX_WHITE);
+    line(168, aap_face::tr("Пароль устройства:","Device password:"), ST77XX_WHITE);
     line(184, DEVICE_PASSWORD, ST77XX_YELLOW, 2);
   } else {
     line(150, "ESP8266 / 4 MB FLASH", ST77XX_WHITE);
-    line(168, String("Free RAM: ") + ESP.getFreeHeap() + " B", ST77XX_WHITE);
-    line(186, String("Brightness: ") + displayConfig.brightness + "%", ST77XX_WHITE);
+    line(168, String(aap_face::tr("Свободно ОЗУ: ","Free RAM: ")) + ESP.getFreeHeap() + " B", ST77XX_WHITE);
+    line(186, String(aap_face::tr("Яркость: ","Brightness: ")) + displayConfig.brightness + "%", ST77XX_WHITE);
   }
   line(219, "OTA: /update", ST77XX_GREEN);
 }
 
 void centerText(int y, const char* value, uint8_t size, uint16_t color) {
-  int x = (240 - static_cast<int>(strlen(value)) * 6 * size) / 2;
-  tft.setCursor(x > 0 ? x : 0, y);
-  tft.setTextSize(size);
-  tft.setTextColor(color, ST77XX_BLACK);
-  tft.print(value);
+  aap_face::center(tft,120,y,value,color,size,size);
 }
 
 bool gifAvailable(){return player.active()||(fsReady&&(albumConfig.slot?aap_gif::exists(albumConfig.slot):aap_gif::nextSlot(0)!=0));}
@@ -309,8 +307,8 @@ uint8_t chooseScreen(uint32_t now){
     else advance=true;
   }
   if(advance){
-    unsigned start=slideReset?0:(carIndex+1)%4;slideReset=false;slideStarted=now;
-    for(unsigned n=0;n<4;++n){unsigned i=(start+n)%4;if(screenAllowed(i)){carIndex=i;return CAROUSEL_MODES[i];}}
+    unsigned start=slideReset?0:(carIndex+1)%CAROUSEL_COUNT;slideReset=false;slideStarted=now;
+    for(unsigned n=0;n<CAROUSEL_COUNT;++n){unsigned i=(start+n)%CAROUSEL_COUNT;if(screenAllowed(i)){carIndex=i;return CAROUSEL_MODES[i];}}
     return MODE_CLOCK;
   }
   return screenAllowed(carIndex)?CAROUSEL_MODES[carIndex]:MODE_CLOCK;
@@ -355,12 +353,12 @@ void renderDisplay() {
   if(WiFi.status()!=WL_CONNECTED||apActive||displayConfig.mode==MODE_SYSTEM){releaseGif();calendarFace.release();actualMode=MODE_SYSTEM;showStatus();return;}
   if(gifPaused&&(displayConfig.mode==MODE_GIF||displayConfig.mode==MODE_CAROUSEL)){
     actualMode=MODE_SYSTEM;
-    if(currentPage!="GIF PAUSED"){
-      currentPage="GIF PAUSED";tft.fillScreen(0);
-      centerText(80,"GIF PAUSED",2,ST77XX_YELLOW);
+    if(currentPage!=aap_face::tr("GIF НА ПАУЗЕ","GIF PAUSED")){
+      currentPage=aap_face::tr("GIF НА ПАУЗЕ","GIF PAUSED");tft.fillScreen(0);
+      centerText(80,aap_face::tr("GIF НА ПАУЗЕ","GIF PAUSED"),2,ST77XX_YELLOW);
       centerText(116,player.error,1,ST77XX_WHITE);
       centerText(140,WiFi.localIP().toString().c_str(),1,ST77XX_GREEN);
-      centerText(164,"Apply display to retry",1,ST77XX_WHITE);
+      centerText(164,aap_face::tr("Примените настройки экрана","Apply display to retry"),1,ST77XX_WHITE);
     }
     return;
   }
@@ -373,7 +371,7 @@ void renderDisplay() {
   }
   const uint8_t mode=chooseScreen(now);
   if(mode!=MODE_GIF&&!clockReady()){
-    releaseGif();calendarFace.release();if(currentPage!="SYNC"){currentPage="SYNC";tft.fillScreen(ST77XX_BLACK);centerText(90,"SYNCING NTP...",1,ST77XX_WHITE);centerText(115,WiFi.localIP().toString().c_str(),1,ST77XX_GREEN);}return;
+    releaseGif();calendarFace.release();if(currentPage!="SYNC"){currentPage="SYNC";tft.fillScreen(ST77XX_BLACK);centerText(90,aap_face::tr("СИНХРОНИЗАЦИЯ NTP...","SYNCING NTP..."),1,ST77XX_WHITE);centerText(115,WiFi.localIP().toString().c_str(),1,ST77XX_GREEN);}return;
   }
   tm local{};
   if(mode==MODE_CLOCK){time_t timestamp=time(nullptr);if(!localtime_r(&timestamp,&local))return;}
@@ -390,7 +388,7 @@ void renderDisplay() {
       if(elapsed<7000u && (pagesInFlight()||ESP.getFreeHeap()<26000u||
                           ESP.getMaxFreeBlockSize()<6144u))return;
     }
-    if(!gifAvailable()){if(currentPage!="GIF EMPTY"){currentPage="GIF EMPTY";tft.fillScreen(0);centerText(100,"NO GIF FILES",2,ST77XX_WHITE);centerText(130,"Upload via /album",1,ST77XX_CYAN);}return;}
+    if(!gifAvailable()){if(currentPage!="GIF EMPTY"){currentPage="GIF EMPTY";tft.fillScreen(0);centerText(100,aap_face::tr("НЕТ GIF","NO GIF FILES"),2,ST77XX_WHITE);centerText(130,aap_face::tr("Загрузите через /album","Upload via /album"),1,ST77XX_CYAN);}return;}
 
     bool switching=false;
     if(player.active()&&!player.decoding()&&!albumConfig.slot&&now-gifStarted>=uint32_t(albumConfig.gifSeconds)*1000u){
@@ -420,16 +418,19 @@ void renderDisplay() {
     return;
   }
   clearGifWait();releaseGif();
-  if(mode==MODE_FORECAST){
-    if(currentPage!="FORECAST"||extraRevision!=aap_weather::data.revision||now-lastExtraAt>=60000u){
-      currentPage="FORECAST";extraRevision=aap_weather::data.revision;lastExtraAt=now;aap_screens::weather(tft);
+  if(mode==MODE_FORECAST||mode==MODE_DAILY||mode==MODE_SKY){
+    const char* page=mode==MODE_SKY?"SKY":mode==MODE_DAILY?"DAILY":"FORECAST";
+    if(currentPage!=page||extraRevision!=aap_weather::data.revision||now-lastExtraAt>=60000u){
+      currentPage=page;extraRevision=aap_weather::data.revision;lastExtraAt=now;
+      if(mode==MODE_SKY)aap_screens::sky(tft,time(nullptr));
+      else aap_screens::weather(tft,mode==MODE_DAILY);
     }
   }else{
     if(!calendarFace.ready()){
       if(currentPage=="CLOCK MEMORY ERROR"&&now-lastClockAllocAt<1000u)return;
       lastClockAllocAt=now;
       if(!calendarFace.ensure()){
-        if(currentPage!="CLOCK MEMORY ERROR"){currentPage="CLOCK MEMORY ERROR";tft.fillScreen(ST77XX_BLACK);centerText(90,"DISPLAY MEMORY ERROR",1,ST77XX_WHITE);}
+        if(currentPage!="CLOCK MEMORY ERROR"){currentPage="CLOCK MEMORY ERROR";tft.fillScreen(ST77XX_BLACK);centerText(90,aap_face::tr("НЕ ХВАТАЕТ ПАМЯТИ","DISPLAY MEMORY ERROR"),1,ST77XX_WHITE);}
         return;
       }
       currentPage="";
@@ -592,6 +593,11 @@ public:
     output->ownedJson=std::move(body);used=output->ownedJson.length();
     dispatch("application/json");
   }
+  void icon(const uint8_t* data,size_t length){
+    expected=length;if(!prepare(data))return;
+    server.sendHeader("Cache-Control","public, max-age=86400");
+    dispatch("image/png");
+  }
   void asset(const uint8_t* data,size_t length){
     expected=length;if(!prepare(data))return;
     server.sendHeader("Content-Encoding","gzip");
@@ -616,17 +622,18 @@ void root() {
   const bool showSetup=apActive && server.client().localIP() == WiFi.softAPIP();
   webPage.render([&](WebPage& page){
   page += F(
-    "<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
-    "<title>AAP Custom Firmware</title><style>body{font:17px system-ui;max-width:620px;margin:0 auto;padding:18px;background:#10202a;color:#e8f4fa}*{box-sizing:border-box}h1{font-size:26px;margin:8px 0}h2{font-size:20px;margin-top:22px}form{background:#19303d;padding:16px;border-radius:14px}nav{display:flex;gap:12px;flex-wrap:wrap}"
-    "a{color:#65dfd6}nav a{display:inline-flex;align-items:center;padding:12px;min-height:48px;background:#19303d;border-radius:10px;text-decoration:none}input,button,select{display:block;margin:10px 0;padding:12px;width:100%;min-height:50px;border:1px solid #456677;border-radius:9px;font:inherit;background:#10202a;color:#fff;touch-action:manipulation}button{background:#65dfd6;color:#10202a;border:0;font-weight:650}label{display:block;margin-top:12px}input[type=range]{accent-color:#65dfd6;padding:0;min-height:42px}output{color:#65dfd6}.choices{display:flex;gap:8px}.choices label{flex:1;position:relative;margin:0}.choices input{position:absolute;opacity:0;width:1px;min-height:1px;height:1px}.choices span{display:flex;align-items:center;justify-content:center;text-align:center;min-height:56px;padding:8px;border:1px solid #456677;border-radius:10px;cursor:pointer}.choices input:checked+span{background:#65dfd6;color:#10202a;font-weight:650}.choices input:focus-visible+span{outline:2px solid white}small{color:#b0c5d0}</style>"
-    "<h1>AAP Custom Firmware</h1><p>GeekMagic SmallTV Ultra &middot; v" AAP_VERSION "</p>"
-    "<nav><a href='/album'>GIF &amp; carousel</a><a href='/status.json'>Diagnostics</a><a href='/update'>Firmware OTA</a></nav>");
+    AAP_HEAD
+    "<title>AAP SmallTV</title><style>body{background:#eef4fa;color:#18334e;font:16px system-ui}a{color:#125eaf}</style>"
+    "<h1>SmallTV Ultra</h1><p>Firmware " AAP_VERSION " &middot; <a href='/status.json'>Diagnostics</a></p>"
+    "<nav><a href='/album'>Album</a> &middot; <a href='/carousel'>Carousel</a> &middot; <a href='/update'>Update</a></nav>");
   page += F("<h2>Display</h2><form action='/display' method='post'><input type='hidden' name='csrf' value='");
   page += csrfToken;
-  page += F("'><label>Screen <select name='mode'>");
-  const uint8_t modes[]={MODE_CLOCK,MODE_FORECAST,MODE_GIF,MODE_CAROUSEL,MODE_SYSTEM};
-  const char* labels[]={"Calendar clock","Weather forecast","Animated GIF album","Auto carousel","System information"};
-  for(unsigned i=0;i<5;++i){page+=F("<option value='");page+=String(modes[i]);page+="'";if(displayConfig.mode==modes[i])page+=F(" selected");page+='>';page+=labels[i];page+=F("</option>");}
+  page += F("'><label>Language <select name='language'><option value='0'>Русский</option><option value='1'");
+  if(aap_face::english)page+=F(" selected");
+  page+=F(">English</option></select></label><label>Screen <select name='mode'>");
+  const uint8_t modes[]={MODE_CLOCK,MODE_FORECAST,MODE_DAILY,MODE_SKY,MODE_GIF,MODE_CAROUSEL,MODE_SYSTEM};
+  const char* labels[]={"Calendar clock","24-hour charts","5-day forecast","Sun & Moon","Animated GIF album","Auto carousel","System information"};
+  for(unsigned i=0;i<sizeof(modes);++i){page+=F("<option value='");page+=String(modes[i]);page+="'";if(displayConfig.mode==modes[i])page+=F(" selected");page+='>';page+=labels[i];page+=F("</option>");}
   page += F("</select></label><label>Brightness (%) <input type='range' name='brightness' min='10' max='75' oninput=\"this.nextElementSibling.value=this.value+'%'\" value='");
   page += String(displayConfig.brightness);
   page += F("'><output>");page+=String(displayConfig.brightness);page+=F("%</output></label><label>Time zone <select name='zone'>");
@@ -653,29 +660,37 @@ void servicePage(){
   if(!auth())return;
   noCache();
   String page;page.reserve(2400);
-  page=F("<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'><title>AAP Recovery</title>"
-    "<style>body{font:18px system-ui;max-width:620px;margin:auto;padding:20px;background:#10202a;color:#e8f4fa}a{color:#65dfd6}button,input{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin:8px 0}button{background:#65dfd6;border:0;border-radius:8px}small{color:#b0c5d0}</style>"
+  page=F(AAP_HEAD "<title>AAP Recovery</title>"
+    "<style>body{font:18px system-ui;max-width:620px;margin:auto;padding:20px;background:#eef4fa;color:#18334e}a{color:#125eaf}button,input{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin:8px 0}button{background:#125eaf;color:#fff;border:0;border-radius:8px}small{color:#48617a}</style>"
     "<h1>AAP Firmware " AAP_VERSION "</h1><h2>Recovery / OTA service</h2><p>Graphics and weather are paused. Firmware only; Wi-Fi settings and stored GIF files are preserved.</p>");
   if(crashRecovery)page+=F("<p>Repeated watchdog/exception resets detected. Automatic startup is paused.</p>");
   else if(startupWindow&&!serviceMode)page+=F("<p>Startup recovery window: 30 seconds after networking becomes available.</p>");
-  else page+=F("<p>Maintenance window: 5 minutes after the last update request.</p>");
+  else page+=F("<p>Maintenance window: 5 minutes after activation or the last upload activity.</p>");
   page+=F("<p><a href='/update'>Firmware upload (BIN or BIN.GZ)</a> &nbsp; <a href='/status.json'>Diagnostics</a></p><p>ArduinoOTA: UDP 8266 in this mode only, firmware only, existing device password.</p><form action='/resume' method='post'><input type='hidden' name='csrf' value='");
-  page+=csrfToken;page+=F("'><button>Resume normal operation</button></form>");
+  page+=csrfToken;page+=F("'><button>Resume display</button></form>");
   if(apActive&&server.client().localIP()==WiFi.softAPIP()){
     page+=F("<form action='/wifi' method='post'><h2>Device Wi-Fi setup</h2><input type='hidden' name='csrf' value='");page+=csrfToken;
     page+=F("'><label>Wi-Fi network name<input name='ssid' maxlength='32' required></label><label>Wi-Fi password<input type='password' name='psk' maxlength='63' autocomplete='off'></label><button>Save device network</button></form>");
   }
+  if(aap_face::english)page+=F("<i hidden id=langEN></i>");
   webPage.render([&](WebPage& out){out+=page;});
 }
 void updatePage(){
   if(!auth())return;
-  enterService();noCache();
+  noCache();
   webPage.render([](WebPage& out){out+=F(
-    "<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'><title>AAP Firmware OTA</title>"
-    "<style>body{font:18px system-ui;max-width:620px;margin:auto;padding:20px;background:#10202a;color:#e8f4fa}a{color:#65dfd6}button,input{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin:8px 0}button{background:#65dfd6;border:0;border-radius:8px}</style>"
+    AAP_HEAD "<title>AAP Firmware OTA</title>"
+    "<style>body{font:18px system-ui;max-width:620px;margin:auto;padding:20px;background:#eef4fa;color:#18334e}a{color:#125eaf}button,input{font:inherit;padding:12px;width:100%;box-sizing:border-box;margin:8px 0}button{background:#125eaf;color:#fff;border:0;border-radius:8px}</style>"
     "<h1>Firmware OTA</h1><p>Choose verified .bin.gz (preferred) or .bin. Do not disconnect power. Filesystem uploads are not supported.</p>"
-    "<form id='ota' method='POST' enctype='multipart/form-data' action='/update'><input id='fw' type='file' name='firmware' accept='.bin,.bin.gz' required><button>Update firmware</button></form>"
-    "<p><a href='/'>Recovery settings</a></p><script>document.getElementById('ota').addEventListener('submit',function(){this.action='/update?size='+document.getElementById('fw').files[0].size;});</script>");});
+    "<form id='ota' method='POST' enctype='multipart/form-data' action='/update'><input id='fw' type='file' name='firmware' accept='.bin,.bin.gz' required><button>Update firmware</button><progress hidden id='otaBar' max='100' value='0'></progress><p id='otaStatus' role='status'></p></form>"
+    "<p><a href='/'>Back to dashboard</a></p>");
+    if(!maintenance()){
+      out+=F("<form action='/service' method='post'><input type='hidden' name='csrf' value='");
+      out+=csrfToken;
+      out+=F("'><button>Enable ArduinoOTA for 5 minutes</button></form><p>Pauses playback. Only needed for ArduinoOTA, not browser uploads.</p>");
+    }
+    if(aap_face::english)out+=F("<i hidden id=langEN></i>");
+    out+=F("<script>");out+=FPSTR(OTA_SCRIPT);out+=F("</script>");});
 }
 void abortHttpOta(const char* reason){
   otaResult=reason;otaError=Update.getError();
@@ -756,16 +771,21 @@ void displaySetup() {
   }
   uint8_t brightness, mode, zone;
   if (!parseNumber(server.arg("brightness"), BRIGHTNESS_MIN, BRIGHTNESS_MAX, brightness) ||
-      !parseNumber(server.arg("mode"), MODE_CLOCK, MODE_CAROUSEL, mode) || !modeValid(mode) ||
+      !parseNumber(server.arg("mode"), MODE_CLOCK, MODE_SKY, mode) || !modeValid(mode) ||
       !parseNumber(server.arg("zone"), 0, ZONE_COUNT - 1, zone)) {
     server.send(400, F("text/plain"), F("Invalid display settings."));
     return;
   }
   const bool zoneChanged = zone != displayConfig.zone;
-  if (!saveDisplayConfig(brightness, mode, zone)) {
+  uint8_t language=displayConfig.language;
+  if(server.hasArg("language")&&!parseNumber(server.arg("language"),0,1,language)){
+    server.send(400,"text/plain","Invalid language");return;
+  }
+  if (!saveDisplayConfig(brightness, mode, zone, language)) {
     server.send(500, F("text/plain"), F("Cannot save display settings."));
     return;
   }
+  aap_face::english=language==1;calendarFace.reset();currentPage="";
   gifPaused=false;
   applyBrightness();
   if (zoneChanged && WiFi.status() == WL_CONNECTED) syncClock();
@@ -832,6 +852,7 @@ void status() {
   json = F("{\"firmware\":\"AAP\",\"version\":\"" AAP_VERSION "\",\"chip\":\"ESP8266\",\"flash_bytes\":");
   json += ESP.getFlashChipRealSize();
   json += F(",\"display_rotation\":"); json += TFT_ROTATION;
+  json+=aap_face::english?F(",\"language\":\"en\""):F(",\"language\":\"ru\"");
   json += F(",\"brightness\":"); json += displayConfig.brightness;
   json += F(",\"screen\":\""); json += modeName(displayConfig.mode);
   json += F("\",\"active_screen\":\"");json+=modeName(actualMode);
@@ -870,6 +891,8 @@ void status() {
   if(aap_weather::data.valid){json+=F(",\"temperature\":");json+=aap_weather::data.temp;json+=F(",\"weather_low\":");json+=aap_weather::data.low;json+=F(",\"weather_high\":");json+=aap_weather::data.high;json+=F(",\"humidity\":");json+=aap_weather::data.humidity;json+=F(",\"wind_m_s\":");json+=String(aap_weather::data.wind,1);}
   json+=F(",\"weather_direct_status\":\"");json+=aap_weather::directState;json+='\"';
   json+=F(",\"weather_source\":\"");json+=aap_weather::source;json+='\"';
+  json+=F(",\"pressure_mmhg\":");json+=aap_weather::data.valid?aap_weather::data.pressure:-1;
+  json+=F(",\"wind_direction_deg\":");json+=aap_weather::data.valid?aap_weather::data.direction:-1;
   json+=F(",\"forecast_valid\":");json+=aap_weather::forecast.valid?"true":"false";
   json+=F(",\"weather_age_seconds\":");if(aap_weather::data.valid)json+=aap_weather::ageSeconds();else json+="null";
   json+=F(",\"gif_fs_ready\":");json+=fsReady?"true":"false";
@@ -951,6 +974,7 @@ void setup() {
   loadPublicPassword();
 #endif
   loadDisplayConfig();
+  aap_face::english=displayConfig.language==1;
   if(faultCount&&(displayConfig.mode==MODE_GIF||displayConfig.mode==MODE_CAROUSEL)){gifPaused=true;player.error="Previous reset";}
   aap_weather::load();
   loadAlbum();
@@ -958,6 +982,13 @@ void setup() {
   if (haveConfig) beginConnect(); else beginAP();
   offlineSince = millis();
 
+  server.on("/app.webmanifest",HTTP_GET,[]{
+    server.sendHeader("Cache-Control","public, max-age=86400");
+    server.send_P(200,PSTR("application/manifest+json"),PSTR(R"AAP({"name":"AAP SmallTV Ultra","short_name":"SmallTV","start_url":"/","scope":"/","display":"fullscreen","background_color":"#eef4fa","theme_color":"#eef4fa","icons":[{"src":"/icon192.png","sizes":"192x192","type":"image/png"},{"src":"/icon512.png","sizes":"512x512","type":"image/png"}]})AAP"));
+  });
+  server.on("/mobile.js",HTTP_GET,[]{webPage.asset(UI_GZ,sizeof(UI_GZ));});
+  server.on("/icon192.png",HTTP_GET,[]{webPage.icon(ICON192,sizeof(ICON192));});
+  server.on("/icon512.png",HTTP_GET,[]{webPage.icon(ICON512,sizeof(ICON512));});
   server.on("/favicon.ico",HTTP_GET,[]{server.keepAlive(false);server.send(204,"text/plain","");});
   server.on("/", HTTP_GET, root);
   server.on("/wifi", HTTP_POST, wifiSetup);
@@ -978,6 +1009,7 @@ void setup() {
     if(n<0||size_t(n)>=sizeof(out)){server.send(500,"text/plain","Metrics overflow");return;}
     server.send(200,"application/json",out);
   });
+  server.on("/carousel",HTTP_GET,[]{if(maintenance())unavailable();else carouselPage();});
   server.on("/album",HTTP_GET,[]{if(maintenance())unavailable();else albumPage();});
   server.on("/album/gif.js",HTTP_GET,[]{if(maintenance()){unavailable();return;}if(auth()){holdGifForWeb();webPage.asset(GIF_GZ,sizeof(GIF_GZ));}});
   server.on("/weather.js",HTTP_GET,[]{if(maintenance()){unavailable();return;}if(auth()){holdGifForWeb();webPage.asset(WEATHER_GZ,sizeof(WEATHER_GZ));}});
@@ -993,6 +1025,12 @@ void setup() {
   // Legacy bookmarks share the authenticated dashboard. No tuning POST.
   server.on("/gif-cpu",HTTP_GET,root);
   server.on("/update",HTTP_GET,updatePage);
+  server.on("/service",HTTP_POST,[]{
+    if(!auth())return;
+    if(server.arg("csrf")!=csrfToken){server.send(403,"text/plain","Session expired");return;}
+    enterService();
+    server.sendHeader("Location","/");server.send(303,"text/plain","ArduinoOTA enabled");
+  });
   server.on("/update",HTTP_POST,httpOtaDone,httpOtaUpload);
   server.on("/resume",HTTP_POST,resumeNormal);
   server.addHook([](const String& method, const String& uri, WiFiClient* client, auto) {
@@ -1000,7 +1038,7 @@ void setup() {
     if(client&&method=="GET")client->setNoDelay(true);
     markTraffic();
     if(uri!="/status.json"&&uri!="/perf.json"&&uri!="/v.json"&&uri!="/favicon.ico"&&
-       !(method=="GET"&&(uri=="/"||uri=="/gif-cpu"||uri=="/weather.js"||uri=="/album/gif.js"))){
+       !(method=="GET"&&(uri=="/"||uri=="/gif-cpu"||uri=="/update"||uri=="/weather.js"||uri=="/album/gif.js"||uri=="/mobile.js"||uri=="/app.webmanifest"||uri=="/icon192.png"||uri=="/icon512.png"))){
       holdGifForWeb();releaseGif();httpQuietUntil=millis()+250u;
     }
     if(uri=="/album/upload"&&method=="POST"){
@@ -1102,9 +1140,9 @@ void loop() {
     if(currentPage!="PAIR"){
       tft.fillScreen(ST77XX_BLACK);
       line(42,"AAP PUBLIC BUILD",ST77XX_CYAN,2);
-      line(90,"Web login: aap",ST77XX_WHITE,2);
+      line(90,aap_face::tr("Логин: aap","Web login: aap"),ST77XX_WHITE,2);
       line(126,DEVICE_PASSWORD,ST77XX_YELLOW,2);
-      line(176,"Save this password",ST77XX_WHITE);
+      line(176,aap_face::tr("Сохраните пароль","Save this password"),ST77XX_WHITE);
       currentPage="PAIR";
     }
     delay(10);return;

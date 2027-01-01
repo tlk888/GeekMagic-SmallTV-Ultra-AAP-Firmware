@@ -1,14 +1,14 @@
 # GeekMagic SmallTV Ultra · AAP Firmware
 
-**v0.4.33** · [Русский](README.ru.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+**v0.4.34 RC** · [Русский](README.ru.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 A desktop clock, weather display and animated GIF player for the ESP-12F SmallTV Ultra. Set up the display from a phone or computer on your LAN. Playback runs on the device.
 
 <p align="center"><img src="docs/screens/smalltv-clock.jpg" width="480" alt="SmallTV Ultra with the AAP clock and weather screen (mockup)"></p>
 
-| Clock / Часы | Forecast / Прогноз | System / Система |
-|:---:|:---:|:---:|
-| ![Clock](docs/screens/clock.png) | ![Forecast](docs/screens/forecast.png) | ![System](docs/screens/system.png) |
+| Clock | 24 hours | Five days | Sun and Moon |
+|:---:|:---:|:---:|:---:|
+| ![Clock](docs/screens/clock-en.png) | ![24 hours](docs/screens/forecast-en.png) | ![Five days](docs/screens/daily-en.png) | ![Sun and Moon](docs/screens/sky-en.png) |
 
 *240 × 240 renders from the firmware drawing code with sample data. The physical display may differ.*
 
@@ -17,11 +17,20 @@ A desktop clock, weather display and animated GIF player for the ESP-12F SmallTV
 | Screen | What you get |
 |---|---|
 | Calendar clock | Roman numerals, digital time, current weather, week and month progress |
-| Forecast | Hourly temperature and precipitation, five-day outlook, sunrise and sunset |
+| 24-hour charts | Temperature, precipitation probability, wind speed and local pressure in mmHg |
+| Five-day forecast | Date, weekday, temperatures, precipitation, maximum wind speed and prevailing direction |
+| Sun and Moon | Lunar phase and illumination, sunrise, sunset and three twilight levels in city time |
 | GIF album | Up to 16 slots, limited by storage. Pick one slot or play the list in order |
 | Auto carousel | Selected screens and one full pass through all occupied GIF slots |
 
-In **GIF & carousel**, choose **Playlist (slot order)**. With two GIFs selected for playback, a full cycle can be clock → forecast → GIF 1 → GIF 2 → clock. **Seconds per GIF** controls each file. **Seconds per screen** controls the other screens and a fixed GIF slot.
+The arrow points **toward the wind source**. NW means wind from the northwest. Lunar phase and twilight times are approximate. A dash means the Sun does not cross that altitude on this date.
+
+### Mobile controls
+
+Choose **Display → Language → English** and apply. The device saves one language for both interfaces. City names stay as entered. On Russian defaults, look for **Экран → Язык → English → Apply display settings**. The dashboard uses LAN HTTP. Home screen shortcuts and fullscreen depend on browser support.
+
+Open **Carousel** at `/carousel`, select screens, choose **Playlist (slot order)** and save the intervals. Enable **Auto carousel** under Display. Seconds per GIF applies to the playlist. A fixed slot uses seconds per screen.
+
 
 ## Chasing 25 FPS
 
@@ -62,7 +71,7 @@ Check the hardware first. This build targets an ESP8266 ESP-12F, 4 MiB flash and
 
 ### Public OTA files
 
-Use only files ending in **-public.bin.gz** or **-public.bin** from a matching release. Check the SHA-256 digest before flashing. The compressed file is smaller. Open \`/update\` on your device, upload one firmware file on stable power and verify \`/v.json\` after reboot. Never upload a filesystem image. In 0.4.33, opening the update page pauses playback for up to five minutes. Use the resume button to leave early.
+Use only files ending in **-public.bin.gz** or **-public.bin** from a matching release. Check the SHA-256 digest before flashing. The compressed file is smaller. Open \`/update\` on your device, upload one firmware file on stable power and verify \`/v.json\` after reboot. Never upload a filesystem image. In 0.4.34 the update page leaves playback running until upload or explicit service activation. Wait for flash confirmation after transfer. In 0.4.33, opening the update page pauses playback for up to five minutes. Use the resume button to leave early.
 
 The public variant creates a device-specific password on its first start and displays it for 30 seconds. Save it. The username is **aap**. A public build uses its own password even when replacing a private build. The setup access point shows the password on the display. Keep the device on a trusted LAN. HTTP does not encrypt credentials.
 
@@ -78,7 +87,7 @@ This builds a private image in \`dist/\`. Preserve \`include/aap_device.h\` for 
 
 ## Animation and diagnostics
 
-Import an animated GIF or WebP in \`/album\`. Resize or crop in the browser. The device stores GIFs. Initializing LittleFS erases existing album files. Start with 240 px and reduce the size if needed.
+Import an animated GIF or WebP in \`/album\`. Resize or crop in the browser. The device stores GIFs. Initializing LittleFS erases existing album files. The default square crop outputs 240 × 240. Use Fit to keep the whole frame. Drag either trim handle or type frame numbers. Previews pause during drag and resume after encoding. Hold Original in Color adjustments to compare. Smoothing softens edges and dithering helps gradients with limited palettes. Either can increase file size. Trim the clip, lower FPS or reduce colors to fit the 800 KiB limit and remaining storage.
 
 Automatic decoding uses up to 160 MHz and SPI at 40 MHz. Single-pass LZW, FIFO bursts and deadline scheduling are automatic. Actual FPS depends on the source timing and frame complexity. Use \`/perf.json\` for timing and transitions, \`/status.json\` for memory, Wi-Fi and playback errors.
 
@@ -87,6 +96,8 @@ Automatic decoding uses up to 160 MHz and SPI at 40 MHz. Single-pass LZW, FIFO b
 Use Node.js 20+ and Python. These tests do not require a device.
 
     python tools/pack_web.py
+    node tools/test_album.js
+    node tools/test_ui.js
     node tools/test_upload.js
     node tools/test_gif_only.js
     python tools/test_streams.py

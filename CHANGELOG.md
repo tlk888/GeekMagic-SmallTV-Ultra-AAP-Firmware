@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.34 (release candidate)
+
+- A shared Russian / English setting controls the web dashboard and device screens. The existing display settings layout is preserved.
+- Carousel settings have their own page. Wind arrows include compass labels.
+- Browser previews pause during drag. Smooth edges, brightness, contrast, saturation, warmth and hue are applied before GIF palette reduction.
+
+- Light blue mobile dashboard. Album defaults to square crop at 240 × 240, with optional ordered dithering and dual trim handles linked to frame numbers. Oversize clips require explicit editing.
+- Wind direction uses a single arrowhead pointing toward the source.
+
+- The clock shows wind direction, speed, humidity, local pressure in mmHg and the daily temperature range. Month length is on the right.
+- Hourly charts pair temperature with precipitation probability and wind with pressure. Five-day rows include weekdays, dominant wind direction and maximum speed. Arrows point toward the wind source.
+- Sun & Moon shows local rise and set times, three twilight levels and approximate lunar illumination. Select new screens in Carousel to include them in an existing carousel.
+- The mobile UI includes home-screen icons, a manifest and a fullscreen control on supported browsers. Direct LAN HTTP only. Installation depends on the browser.
+- GIF and animated WebP editing includes frame trimming, frame-rate limiting, speed adjustment, white square crop, encoded preview and estimated storage after upload.
+- OTA shows transfer progress separately from the firmware acknowledgement.
+
+- Opening /update leaves the carousel running. Service mode starts on firmware upload or through the explicit ArduinoOTA button.
+
 ## 0.4.33
 
 Public distribution builds support a device-generated password. Private builds keep the existing header.

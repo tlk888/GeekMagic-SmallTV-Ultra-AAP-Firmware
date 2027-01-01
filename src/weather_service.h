@@ -21,13 +21,16 @@ Config location{MAGIC,40.4168f,-3.7038f,"Madrid",0};
 aap_face::Weather data;
 struct Forecast {
   bool valid=false;
-  int pressure=-1;
+  bool hourlyOK=false,dailyOK=false,windOK=false,pressureOK=false,dailyWindOK=false;
+  int16_t pressure[24]{},direction[5]{};
+  bool directionOK=false,offsetOK=false;
+  uint8_t wind[24]{},dailyWind[5]{};
   int8_t temperature[24]{}, precipitation[24]{}, low[5]{}, high[5]{}, rain[5]{}, code[5]{};
   uint32_t hour[24]{}, day[5]{}, sunrise=0,sunset=0;
   int32_t utcOffset=0;
 };
 Forecast forecast;
-constexpr char QUERY[]="&current=temperature_2m,weather_code,is_day,relative_humidity_2m,wind_speed_10m,surface_pressure&wind_speed_unit=ms&hourly=temperature_2m,precipitation_probability&daily=temperature_2m_min,temperature_2m_max,weather_code,precipitation_probability_max,sunrise,sunset&timezone=auto&timeformat=unixtime&forecast_hours=24&forecast_days=5";
+constexpr char QUERY[]="&current=temperature_2m,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_direction_10m,surface_pressure&wind_speed_unit=ms&hourly=temperature_2m,precipitation_probability,wind_speed_10m,surface_pressure&daily=temperature_2m_min,temperature_2m_max,weather_code,precipitation_probability_max,wind_speed_10m_max,wind_direction_10m_dominant,sunrise,sunset&timezone=auto&timeformat=unixtime&forecast_hours=24&forecast_days=5";
 uint32_t ageSeconds(){return data.valid?(millis()-data.updated)/1000u:UINT32_MAX;}
 uint32_t attemptedAt=0;
 bool attempted=false;
@@ -36,7 +39,7 @@ Phase phase=IDLE;
 struct tcp_pcb* connection=nullptr;
 uint32_t started=0, generation=0;
 size_t received=0;
-constexpr size_t RESPONSE_CAP=4609;
+constexpr size_t RESPONSE_CAP=6145;
 std::unique_ptr<char[]> responseStorage;
 char* response=nullptr;
 void freeResponse(){response=nullptr;responseStorage.reset();received=0;}
@@ -80,13 +83,13 @@ bool number(const char* obj,const char* end,const char* key,double& v){
   const char* p=valueAt(obj,key,end);if(!p)return false;
   char* next=nullptr;v=strtod(p,&next);return next!=p&&(!end||next<=end)&&isfinite(v);
 }
-template<class T> bool array(const char* obj,const char* end,const char* key,T* out,unsigned count,double lo,double hi){
+template<class T> bool array(const char* obj,const char* end,const char* key,T* out,unsigned count,double lo,double hi,double scale=1.0){
   const char* p=valueAt(obj,key,end);if(!p||*p++!='[')return false;
   for(unsigned i=0;i<count;++i){
     while(isspace((unsigned char)*p))++p;
     char* next=nullptr;double v=strtod(p,&next);
     if(next==p||next>end||!isfinite(v)||v<lo||v>hi)return false;
-    out[i]=static_cast<T>(round(v));p=next;
+    out[i]=static_cast<T>(round(v*scale));p=next;
     while(isspace((unsigned char)*p))++p;
     if(i+1<count&&*p++!=',')return false;
   }
@@ -106,16 +109,24 @@ bool decode(const char* body){
   data.humidity=number(current,ce,"relative_humidity_2m",humidity)&&humidity>=0&&humidity<=100?lround(humidity):-1;
   data.wind=number(current,ce,"wind_speed_10m",wind)&&wind>=0&&wind<=150?wind:-1;
   Forecast f;
-  if(number(current,ce,"surface_pressure",pressure)&&pressure>=300&&pressure<=1100)f.pressure=lround(pressure);
-  if(number(body,nullptr,"utc_offset_seconds",offset)&&offset>=-43200&&offset<=50400)f.utcOffset=offset;
+  data.pressure=number(current,ce,"surface_pressure",pressure)&&pressure>=300&&pressure<=1100?lround(pressure*0.750061683):-1;
+  double direction;
+  data.direction=number(current,ce,"wind_direction_10m",direction)&&direction>=0&&direction<=360?lround(direction)%360:-1;
+  if(number(body,nullptr,"utc_offset_seconds",offset)&&offset>=-43200&&offset<=50400){f.utcOffset=offset;f.offsetOK=true;}
   const char* he=hourly&&*hourly=='{'?strchr(hourly,'}'):nullptr;
-  f.valid=he&&array(hourly,he,"time",f.hour,24,1577836800.,4102444800.)&&
-    array(hourly,he,"temperature_2m",f.temperature,24,-100,80)&&array(hourly,he,"precipitation_probability",f.precipitation,24,0,100)&&
+  f.hourlyOK=he&&array(hourly,he,"time",f.hour,24,1577836800.,4102444800.)&&
+    array(hourly,he,"temperature_2m",f.temperature,24,-100,80)&&array(hourly,he,"precipitation_probability",f.precipitation,24,0,100);
+  f.windOK=he&&array(hourly,he,"wind_speed_10m",f.wind,24,0,150);
+  f.pressureOK=he&&array(hourly,he,"surface_pressure",f.pressure,24,300,1100,0.750061683);
+  f.directionOK=array(daily,de,"wind_direction_10m_dominant",f.direction,5,0,360);
+  f.dailyWindOK=array(daily,de,"wind_speed_10m_max",f.dailyWind,5,0,150);
+  f.dailyOK=
     array(daily,de,"time",f.day,5,1577836800.,4102444800.)&&array(daily,de,"temperature_2m_min",f.low,5,-100,80)&&
     array(daily,de,"temperature_2m_max",f.high,5,-100,80)&&array(daily,de,"weather_code",f.code,5,0,99)&&
     array(daily,de,"precipitation_probability_max",f.rain,5,0,100);
   array(daily,de,"sunrise",&f.sunrise,1,1577836800.,4102444800.);
   array(daily,de,"sunset",&f.sunset,1,1577836800.,4102444800.);
+  f.valid=f.hourlyOK&&f.dailyOK;
   forecast=f;data.valid=true;data.updated=millis();++data.revision;return true;
 }
 void onError(void*,err_t){connection=nullptr;failure="TCP error";phase=FAILED;}
@@ -209,7 +220,7 @@ bool poll(bool online){
   return true;
 }
 bool receiveBrowser(const String& body,float lat,float lon){
-  if(fabsf(lat-location.lat)>0.001f||fabsf(lon-location.lon)>0.001f||body.length()>4608)return false;
+  if(fabsf(lat-location.lat)>0.001f||fabsf(lon-location.lon)>0.001f||body.length()>=RESPONSE_CAP)return false;
   // A valid browser result can supersede an in-flight direct request.
   if(!decode(body.c_str()))return false;
   if(phase!=IDLE)directState="superseded by browser";
