@@ -43,6 +43,19 @@
 
 **Финиш.** В 0.4.31 переиспользовали буферы между файлами и убрали очистку экрана перед непрозрачным полноэкранным кадром. С 0.4.32 ускорение включается автоматически. Свой результат смотри в `/status.json` → `gif_avg_fps`, паузы между файлами — в `/perf.json` → `gap_ms`.
 
+## История релизов
+
+Для установки рекомендуем **0.4.33**. Остальные версии пересобраны для сравнения с механизмом индивидуального пароля из 0.4.33. FPS замерен на исходных версиях, а не на публичных пересборках. Перед откатом сохрани настройки и GIF.
+
+| Версия | Изменения | FPS | Скачать |
+|---|---|---:|---|
+| 0.4.33 | Рекомендуемая версия. Автоускорение и полный альбом в карусели. | — | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.33) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.33) |
+| 0.4.30 | Эксперимент. В /gif-cpu выбери Test FIFO 16 + deadline. При смене файлов возможна пауза. | 24,83 | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.30-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.30-public) |
+| 0.4.27 | Буфер чтения 1 КиБ. Возврат к широкому словарю после освобождения памяти. Замер в режиме LZW 6. | ≈22,5 | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.27-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.27-public) |
+| 0.4.24 | До четырёх строк в пакете SPI. Альбом перешёл на GIF. Старые AAP-файлы не воспроизводятся. | 19,96 | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.24-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.24-public) |
+| 0.4.22 | Широкий словарь LZW при наличии свободной памяти. Загрузка альбома блоками по 16 КиБ. | 14,06 | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.22-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.22-public) |
+| 0.3.4 | Часы и погода без GIF. Частичная перерисовка секундной стрелки снижает нагрузку. | — | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.3.4-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.3.4-public) |
+
 ## Перед установкой
 
 Проверь плату. Сборка рассчитана на ESP8266 в модуле ESP-12F, 4 МиБ флеш-памяти и ST7789 240 × 240. У других моделей SmallTV может быть другая начинка. Сохрани рабочую прошивку и пароль. Инструкция относится к **уже установленной AAP**. Совместимость с заводским обновлением не подтверждена. Если устройство перестанет загружаться, для восстановления может понадобиться последовательный адаптер.

@@ -43,6 +43,19 @@ In **GIF & carousel**, choose **Playlist (slot order)**. With two GIFs selected 
 
 **Album playback.** In 0.4.31 we reused buffers across files and skipped the screen clear before an opaque full-screen first frame. Acceleration has been automatic since 0.4.32. Check `gif_avg_fps` in `/status.json` and `gap_ms` in `/perf.json` for the time between files.
 
+## Release history
+
+Use **0.4.33** for normal playback. Historical builds backport its per-device password for comparison. FPS figures come from the original firmware. Back up settings and GIFs before downgrading.
+
+| Version | Changes | FPS | Downloads |
+|---|---|---:|---|
+| 0.4.33 | Recommended. Automatic acceleration and full album rotation. | — | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.33) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.33) |
+| 0.4.30 | Experimental. Select Test FIFO 16 + deadline at /gif-cpu. Switching files may pause playback. | 24.83 | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.30-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.30-public) |
+| 0.4.27 | 1 KiB reads. Restores the wide dictionary when memory recovers. Measured in LZW 6 mode. | ≈22.5 | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.27-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.27-public) |
+| 0.4.24 | Up to four rows per SPI batch. GIF-only playback. Legacy AAP files no longer play. | 19.96 | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.24-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.24-public) |
+| 0.4.22 | Wide LZW dictionary when memory permits. Album uploads use 16 KiB chunks. | 14.06 | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.22-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.22-public) |
+| 0.3.4 | Clock and weather without GIF playback. Partial updates reduce the work per second-hand tick. | — | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.3.4-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.3.4-public) |
+
 ## Before installing
 
 Check the hardware first. This build targets an ESP8266 ESP-12F, 4 MiB flash and a 240 × 240 ST7789. Other SmallTV models may use incompatible hardware. Keep a working backup and a recovery plan. These instructions cover **existing AAP installations**. Compatibility with a factory updater is unverified. A failed boot may require serial recovery.
