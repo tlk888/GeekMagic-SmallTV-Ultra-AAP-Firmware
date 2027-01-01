@@ -29,6 +29,8 @@ The letters show where the wind comes from. The arrow follows the air. For examp
 
 Choose **Display → Language → English** and apply. The device saves one language for both interfaces. City names stay as entered. On Russian defaults, look for **Экран → Язык → English → Apply display settings**. The dashboard uses LAN HTTP. Home screen shortcuts and fullscreen depend on browser support.
 
+Open **Weather** at `/weather` to change the city or refresh interval. Saving returns to the weather settings.
+
 Open **Carousel** at `/carousel`, select screens, choose **Playlist (slot order)** and save the intervals. Enable **Auto carousel** under Display. Seconds per GIF applies to the playlist. A fixed slot uses seconds per screen.
 
 

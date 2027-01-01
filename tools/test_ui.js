@@ -33,3 +33,12 @@ assert(main.includes('MODE_CLOCK,MODE_FORECAST,MODE_DAILY,MODE_GIF,MODE_SKY'));
 assert(main.includes("MODE_DAILY=7")&&main.includes("CAROUSEL_MASK=0x1f"));
 assert.equal(JSON.parse(main.split('R"AAP(')[1].split(')AAP"')[0]).display,"fullscreen");
 console.log("Timeline, OTA progress/errors, weather query parity, HTTP-only ESP transport, display modes and manifest OK");
+
+const rootPage=main.split("void root() {")[1].split("void servicePage()")[0];
+assert(!rootPage.includes("appendForm("));
+assert(main.includes('server.on("/weather",HTTP_GET,weatherPage)'));
+const weatherPage=main.split("void weatherPage(){")[1].split("void weatherSetup(){")[0];
+assert(weatherPage.includes("if(!auth())return;")&&weatherPage.includes("aap_weather::appendForm(page,csrfToken)")&&weatherPage.includes("langEN"));
+assert(main.split("void weatherSetup(){")[1].split("void browserWeather()")[0].includes('sendHeader("Location","/weather")'));
+assert(read("mobile.js").includes('["/weather","Weather"]'));
+console.log("Separate authenticated weather page, navigation and save redirect OK");

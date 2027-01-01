@@ -3,6 +3,7 @@
 ## 0.4.34 (release candidate)
 
 - A shared Russian / English setting controls the web dashboard and device screens. The existing display settings layout is preserved.
+- Display and Weather now use separate pages. Saving weather settings returns to /weather. Wind speed and units align with the arrow.
 - Carousel settings have their own page. Wind arrows include compass labels.
 - Browser previews pause during drag. Smooth edges, brightness, contrast, saturation, warmth and hue are applied before GIF palette reduction.
 

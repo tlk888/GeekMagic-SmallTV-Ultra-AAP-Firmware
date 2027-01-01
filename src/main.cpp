@@ -625,7 +625,7 @@ void root() {
     AAP_HEAD
     "<title>AAP SmallTV</title><style>body{background:#eef4fa;color:#18334e;font:16px system-ui}a{color:#125eaf}</style>"
     "<h1>SmallTV Ultra</h1><p>Firmware " AAP_VERSION " &middot; <a href='/status.json'>Diagnostics</a></p>"
-    "<nav><a href='/album'>Album</a> &middot; <a href='/carousel'>Carousel</a> &middot; <a href='/update'>Update</a></nav>");
+    "<nav><a href='/weather'>Weather</a> &middot; <a href='/album'>Album</a> &middot; <a href='/carousel'>Carousel</a> &middot; <a href='/update'>Update</a></nav>");
   page += F("<h2>Display</h2><form action='/display' method='post'><input type='hidden' name='csrf' value='");
   page += csrfToken;
   page += F("'><label>Language <select name='language'><option value='0'>Русский</option><option value='1'");
@@ -643,7 +643,6 @@ void root() {
     page += '>'; page += ZONES[i].label; page += F("</option>");
   }
   page += F("</select></label><button type='submit'>Apply display settings</button></form>");
-  aap_weather::appendForm(page,csrfToken);
   if (showSetup) {
     page += F(
     "<h2>Device Wi-Fi setup</h2><p>Connect directly to the device's protected setup access point to configure its network.</p>"
@@ -794,6 +793,18 @@ void displaySetup() {
   server.send(303, F("text/plain"), F("Saved"));
 }
 
+void weatherPage(){
+  if(maintenance()){servicePage();return;}
+  if(!auth())return;
+  noCache();
+  holdGifForWeb();
+  webPage.render([](WebPage& page){
+    page+=F(AAP_HEAD "<title>AAP Weather</title><nav><a href='/'>Display settings</a></nav>");
+    if(aap_face::english)page+=F("<i hidden id=langEN></i>");
+    aap_weather::appendForm(page,csrfToken);
+  });
+}
+
 void weatherSetup(){
   if (!auth()) return;
   noCache();
@@ -806,7 +817,7 @@ void weatherSetup(){
   uint8_t minutes=0;
   if(!parseNumber(server.arg("interval"),5,60,minutes)||!aap_weather::intervalValid(minutes)){server.send(400,"text/plain","Invalid refresh interval");return;}
   if(!aap_weather::save(lat,lon,city,minutes)){server.send(500,"text/plain","Cannot save weather settings");return;}
-  server.sendHeader("Location","/");server.send(303,"text/plain","Saved");
+  server.sendHeader("Location","/weather");server.send(303,"text/plain","Saved");
 }
 
 void browserWeather(){
@@ -993,6 +1004,7 @@ void setup() {
   server.on("/", HTTP_GET, root);
   server.on("/wifi", HTTP_POST, wifiSetup);
   server.on("/display",HTTP_POST,[]{if(maintenance())unavailable();else displaySetup();});
+  server.on("/weather",HTTP_GET,weatherPage);
   server.on("/weather",HTTP_POST,[]{if(maintenance())unavailable();else weatherSetup();});
   server.on("/weather/data",HTTP_POST,[]{if(maintenance())unavailable();else browserWeather();});
   server.on("/status.json", HTTP_GET, status);
@@ -1038,7 +1050,7 @@ void setup() {
     if(client&&method=="GET")client->setNoDelay(true);
     markTraffic();
     if(uri!="/status.json"&&uri!="/perf.json"&&uri!="/v.json"&&uri!="/favicon.ico"&&
-       !(method=="GET"&&(uri=="/"||uri=="/gif-cpu"||uri=="/update"||uri=="/weather.js"||uri=="/album/gif.js"||uri=="/mobile.js"||uri=="/app.webmanifest"||uri=="/icon192.png"||uri=="/icon512.png"))){
+       !(method=="GET"&&(uri=="/"||uri=="/weather"||uri=="/gif-cpu"||uri=="/update"||uri=="/weather.js"||uri=="/album/gif.js"||uri=="/mobile.js"||uri=="/app.webmanifest"||uri=="/icon192.png"||uri=="/icon512.png"))){
       holdGifForWeb();releaseGif();httpQuietUntil=millis()+250u;
     }
     if(uri=="/album/upload"&&method=="POST"){

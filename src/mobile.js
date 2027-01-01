@@ -54,18 +54,12 @@ if(!document.fullscreenEnabled||!root.requestFullscreen)btn.hidden=true;
 btn.onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await root.requestFullscreen()}catch{btn.textContent="Unavailable"}};
 document.addEventListener("fullscreenchange",()=>btn.textContent=document.fullscreenElement?"Exit":"Full screen");
 const dock=document.createElement("nav");dock.className="dock";
-for(const [path,name] of [["/","Display"],["/#weather","Weather"],["/album","Album"],["/carousel","Carousel"],["/update","Update"]]){
+for(const [path,name] of [["/","Display"],["/weather","Weather"],["/album","Album"],["/carousel","Carousel"],["/update","Update"]]){
   const a=document.createElement('a');a.href=path;a.textContent=name;dock.append(a);
 }
 document.body.append(dock);
-const weather=document.querySelector('form[action="/weather"]');
-if(weather)weather.previousElementSibling.id="weather";
-function active(){
-  const target=location.hash==="#weather"?"/#weather":location.pathname;
-  for(const a of dock.children)if(a.getAttribute("href")===target)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
-}
-active();window.addEventListener("hashchange",active);
-if(weather&&location.hash==="#weather")weather.previousElementSibling.scrollIntoView();
+if(location.pathname==="/"&&location.hash==="#weather")location.replace("/weather");
+for(const a of dock.children)if(a.getAttribute("href")===location.pathname)a.setAttribute('aria-current','page');
 const modes=document.querySelector('select[name=mode]');
 if(modes){
   const tiles=document.createElement('div');tiles.className="tiles";
