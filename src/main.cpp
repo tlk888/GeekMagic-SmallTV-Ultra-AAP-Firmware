@@ -21,7 +21,9 @@ namespace {
 constexpr char PRODUCT[] = "GeekMagic SmallTV Ultra AAP Custom Firmware";
 constexpr char VERSION[] = AAP_VERSION;
 constexpr char ADMIN[] = "aap";
-#include "aap_device.h"
+char DEVICE_PASSWORD[11]={};
+bool passwordCreated=false;
+
 constexpr uint8_t TFT_CS = 15, TFT_DC = 0, TFT_RST = 2, TFT_BL = 5;
 constexpr uint8_t TFT_ROTATION = 2;  // 180 degrees; correct upside-down report on PCB 20260206
 constexpr uint32_t CONFIG_MAGIC = 0x41415031;
@@ -141,6 +143,27 @@ uint32_t checksum(const Config& c) {
   return h;
 }
 
+// Public images never include a private header. Bytes 244..255 were unused.
+static_assert(ALBUM_OFFSET+sizeof(AlbumConfig)<=244,"Password overlaps album");
+void loadPublicPassword(){
+  constexpr char alphabet[]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  static_assert(sizeof(alphabet)==33,"32 password symbols");
+  bool valid=EEPROM.read(244)==0xa7&&EEPROM.read(245)==0x53;
+  for(unsigned i=0;i<10;++i){
+    const char c=char(EEPROM.read(246+i));
+    DEVICE_PASSWORD[i]=c;
+    if(!c||!strchr(alphabet,c))valid=false;
+  }
+  if(valid)return;
+  EEPROM.write(244,0xa7);EEPROM.write(245,0x53);
+  for(unsigned i=0;i<10;++i){
+    DEVICE_PASSWORD[i]=alphabet[ESP.random()&31u];
+    EEPROM.write(246+i,DEVICE_PASSWORD[i]);
+  }
+  // If flash fails the in-memory password remains usable for this boot.
+  EEPROM.commit();
+  passwordCreated=true;
+}
 bool loadConfig() {
   EEPROM.begin(256);
   EEPROM.get(0, config);
@@ -884,6 +907,7 @@ void setup() {
   WiFi.hostname("aap-smalltv");
   WiFi.setAutoReconnect(true);
   haveConfig = loadConfig();
+  loadPublicPassword();
   loadDisplayConfig();
   if(faultCount&&(displayConfig.mode==MODE_GIF||displayConfig.mode==MODE_CAROUSEL)){gifPaused=true;player.error="Previous reset";}
   aap_weather::load();
@@ -1037,6 +1061,18 @@ void loop() {
     currentPage="";
   }
   if(connected&&clockSyncPending){syncClock();clockSyncPending=false;}
+  if(now-normalStartedAt>=30000u)passwordCreated=false;
+  if(passwordCreated&&now-normalStartedAt<30000u){
+    if(currentPage!="PAIR"){
+      tft.fillScreen(ST77XX_BLACK);
+      line(42,"AAP PUBLIC BUILD",ST77XX_CYAN,2);
+      line(90,"Web login: aap",ST77XX_WHITE,2);
+      line(126,DEVICE_PASSWORD,ST77XX_YELLOW,2);
+      line(176,"Save this password",ST77XX_WHITE);
+      currentPage="PAIR";
+    }
+    delay(10);return;
+  }
   if(!stableRecorded&&now-normalStartedAt>=aap_recovery::STABLE_MS){stableRecorded=true;faultCount=0;aap_recovery::store(0);}
   if(albumReceiving()){delay(1);return;}
   if(httpQuietUntil&&int32_t(now-httpQuietUntil)<0){delay(1);return;}
