@@ -4,6 +4,8 @@
 
 A desktop clock, weather display and animated GIF player for the ESP-12F SmallTV Ultra. Set up the display from a phone or computer on your LAN. Playback runs on the device.
 
+<p align="center"><img src="docs/screens/smalltv-clock.jpg" width="480" alt="SmallTV Ultra with the AAP clock and weather screen (mockup)"></p>
+
 | Clock / Часы | Forecast / Прогноз | System / Система |
 |:---:|:---:|:---:|
 | ![Clock](docs/screens/clock.png) | ![Forecast](docs/screens/forecast.png) | ![System](docs/screens/system.png) |

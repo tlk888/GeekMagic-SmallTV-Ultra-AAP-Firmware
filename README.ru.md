@@ -4,6 +4,8 @@
 
 Настольные часы с погодой и альбомом анимированных GIF. Настройки открываются в браузере телефона или компьютера в домашней сети. После загрузки анимаций компьютер можно выключить.
 
+<p align="center"><img src="docs/screens/smalltv-clock.jpg" width="480" alt="SmallTV Ultra с часами и погодой AAP (фотомонтаж)"></p>
+
 | Clock / Часы | Forecast / Прогноз | System / Система |
 |:---:|:---:|:---:|
 | ![Clock](docs/screens/clock.png) | ![Forecast](docs/screens/forecast.png) | ![System](docs/screens/system.png) |
