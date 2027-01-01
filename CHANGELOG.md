@@ -7,10 +7,10 @@
 - Browser previews pause during drag. Smooth edges, brightness, contrast, saturation, warmth and hue are applied before GIF palette reduction.
 
 - Light blue mobile dashboard. Album defaults to square crop at 240 × 240, with optional ordered dithering and dual trim handles linked to frame numbers. Oversize clips require explicit editing.
-- Wind direction uses a single arrowhead pointing toward the source.
+- Wind arrows follow the airflow on the clock and in the forecast. Compass labels identify the source (S ↑, NW ↘).
 
 - The clock shows wind direction, speed, humidity, local pressure in mmHg and the daily temperature range. Month length is on the right.
-- Hourly charts pair temperature with precipitation probability and wind with pressure. Five-day rows include weekdays, dominant wind direction and maximum speed. Arrows point toward the wind source.
+- Hourly charts pair temperature with precipitation probability and wind with pressure. Five-day rows include weekdays, dominant wind direction and maximum speed.
 - Sun & Moon shows local rise and set times, three twilight levels and approximate lunar illumination. Select new screens in Carousel to include them in an existing carousel.
 - The mobile UI includes home-screen icons, a manifest and a fullscreen control on supported browsers. Direct LAN HTTP only. Installation depends on the browser.
 - GIF and animated WebP editing includes frame trimming, frame-rate limiting, speed adjustment, white square crop, encoded preview and estimated storage after upload.

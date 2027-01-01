@@ -23,7 +23,7 @@ A desktop clock, weather display and animated GIF player for the ESP-12F SmallTV
 | GIF album | Up to 16 slots, limited by storage. Pick one slot or play the list in order |
 | Auto carousel | Selected screens and one full pass through all occupied GIF slots |
 
-The arrow points **toward the wind source**. NW means wind from the northwest. Lunar phase and twilight times are approximate. A dash means the Sun does not cross that altitude on this date.
+The letters show where the wind comes from. The arrow follows the air. For example, **S ↑** means a southerly wind blowing north. Lunar phase and twilight times are approximate. A dash means the Sun does not cross that altitude on this date.
 
 ### Mobile controls
 

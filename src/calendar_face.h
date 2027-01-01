@@ -207,13 +207,13 @@ inline void temperature(Adafruit_ST7789& t,int value,int cy){
   }
   t.drawCircle(x+2,cy-8,2,WHITE);
 }
-// Meteorological bearing: the tip points to the source, north is up.
+// Bearing and label give the source. The arrow follows the airflow, north up.
 inline void compass(Adafruit_GFX& t,int x,int y,int bearing,int r=9){
   t.drawCircle(x,y,r,0x236b);
   t.drawPixel(x,y-r,WHITE);
   if(bearing<0){t.drawFastHLine(x-3,y,7,MUTED);return;}
   float a=bearing*0.017453293f;
-  float u=sinf(a),v=-cosf(a);
+  float u=-sinf(a),v=cosf(a);
   int dx=lroundf(u*(r-1)),dy=lroundf(v*(r-1));
   int bx=lroundf(v*5),by=lroundf(-u*5);
   // One arrowhead and a blunt shaft. North is at the top.
