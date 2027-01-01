@@ -61,3 +61,5 @@ Use Node.js 20+ and Python. These tests do not require a device.
 Target layout uses CS 15, DC 0, reset 2, backlight 5 and display rotation 2. See platformio.ini for ESP8266 and Adafruit dependencies. Weather data is provided by [Open-Meteo](https://open-meteo.com/). Glyph masks were rendered from locally installed Bahnschrift and Segoe UI Semibold fonts. No font files are included. Third-party components retain their own terms.
 
 This repository is independent of GeekMagic. No project license has been selected.
+
+[Contributing](CONTRIBUTING.md) | [Code of conduct](CODE_OF_CONDUCT.md) | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases) | [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases)
