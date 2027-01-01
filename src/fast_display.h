@@ -20,7 +20,8 @@ class WireStream {
   bool primed=false;
 public:
   static inline void drain(){while(SPI1CMD & SPIBUSY){}}
-  inline bool send(const uint16_t* data,unsigned count){
+  template<bool unroll=false> inline bool send(const uint16_t* data,unsigned count){
+
     drain();
     if(!overlapEnabled||!primed||count!=BURST_PIXELS){
       writeWire(data,count);
@@ -28,7 +29,29 @@ public:
       return false;
     }
     volatile uint32_t* fifo=&SPI1W0;
-    for(unsigned i=0;i<BURST_PIXELS/2u;++i){
+    if(unroll){
+      // GIF scan is 4-byte aligned. Constant offsets allow 32-bit loads
+      // without aliasing RGB565 data. Never use on an unaligned buffer.
+      static_assert(BURST_PIXELS==32,"Unrolled FIFO width");
+      const auto* src=static_cast<const uint8_t*>(__builtin_assume_aligned(data,4));
+      uint32_t word;
+      __builtin_memcpy(&word,src+0,4);fifo[0]=word;
+      __builtin_memcpy(&word,src+4,4);fifo[1]=word;
+      __builtin_memcpy(&word,src+8,4);fifo[2]=word;
+      __builtin_memcpy(&word,src+12,4);fifo[3]=word;
+      __builtin_memcpy(&word,src+16,4);fifo[4]=word;
+      __builtin_memcpy(&word,src+20,4);fifo[5]=word;
+      __builtin_memcpy(&word,src+24,4);fifo[6]=word;
+      __builtin_memcpy(&word,src+28,4);fifo[7]=word;
+      __builtin_memcpy(&word,src+32,4);fifo[8]=word;
+      __builtin_memcpy(&word,src+36,4);fifo[9]=word;
+      __builtin_memcpy(&word,src+40,4);fifo[10]=word;
+      __builtin_memcpy(&word,src+44,4);fifo[11]=word;
+      __builtin_memcpy(&word,src+48,4);fifo[12]=word;
+      __builtin_memcpy(&word,src+52,4);fifo[13]=word;
+      __builtin_memcpy(&word,src+56,4);fifo[14]=word;
+      __builtin_memcpy(&word,src+60,4);fifo[15]=word;
+    }else for(unsigned i=0;i<BURST_PIXELS/2u;++i){
       uint32_t v;
       memcpy(&v,data+2*i,sizeof v);
       fifo[i]=v;

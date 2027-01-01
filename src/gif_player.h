@@ -239,7 +239,7 @@ class Player {
     const uint16_t* const lut=palette;
     uint16_t* const parents=work->wide.get();
     uint8_t* const tails=work->suffix.get();
-    const uint8_t* const end=work->stack.get()+4096;
+    uint8_t* const end=work->stack.get()+4096;
     unsigned pos=0;
     while(pos<count){
       if(stackSize){
@@ -263,6 +263,20 @@ class Player {
           else if(parent>endCode&&parent<in&&count-pos>=3){
             head=parents[parent];
             if(head<clearCode){mid=parent;len=3;}
+            else if(extended&&singlePass){
+              // Already visited in and parent. Continue from their ancestor
+              // once, carrying remaining suffix bytes across SPI bursts.
+              uint8_t* out=end;
+              *--out=tails[in];*--out=tails[parent];
+              unsigned child=parent;
+              do{
+                if(head<=endCode||head>=child||out==end-4095)return false;
+                *--out=tails[head];child=head;head=parents[child];
+              }while(head>=clearCode);
+              stackSize=unsigned(end-out);
+              len=1; // emit the literal now, drain suffix before next code
+              ++frameExtended;
+            }
             else if(extended&&count-pos>=4){
               // Cache up to three additional suffixes in one register.
               // Do not touch the output until the full phrase fits.
@@ -358,7 +372,7 @@ class Player {
       if(direct)frameShort=true;
       decodingTime+=micros()-begin;
       if(!valid){bus.drain();return false;}
-      if(bus.send(scan,take))frameOverlap=true;
+      if(fastFifo?bus.send<true>(scan,take):bus.send(scan,take))frameOverlap=true;
       remaining-=take;
     }
     bus.drain();
@@ -425,6 +439,7 @@ public:
   uint32_t failedHeap=0;
   bool memoryBlocked=false;
   bool extendedLzw=false;
+  bool singlePass=false,fastFifo=false;
   unsigned lastExtended=0;
   unsigned readCapacity()const{return sizeof buffer;}
   bool shortLzw=true,frameShort=false,lastShort=false;

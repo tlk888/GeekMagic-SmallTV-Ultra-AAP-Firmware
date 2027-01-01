@@ -15,13 +15,15 @@
 
 #include "extra_screens.h"
 
-#define AAP_VERSION "0.4.27"
+#define AAP_VERSION "0.4.30"
 
 namespace {
 constexpr char PRODUCT[] = "GeekMagic SmallTV Ultra AAP Custom Firmware";
 constexpr char VERSION[] = AAP_VERSION;
 constexpr char ADMIN[] = "aap";
-#include "aap_device.h"
+char DEVICE_PASSWORD[11]={};
+bool passwordCreated=false;
+
 constexpr uint8_t TFT_CS = 15, TFT_DC = 0, TFT_RST = 2, TFT_BL = 5;
 constexpr uint8_t TFT_ROTATION = 2;  // 180 degrees; correct upside-down report on PCB 20260206
 constexpr uint32_t CONFIG_MAGIC = 0x41415031;
@@ -66,6 +68,7 @@ void holdGifForWeb(){
 }
 uint32_t gifFailures=0;
 void pauseGif(){player.stop();gifPaused=true;++gifFailures;}
+bool gifDeadline=false;
 bool gifTurbo=true; // Session only. Boot and recovery stay at board frequency.
 uint32_t gifCpuMHz=0;
 uint32_t lastHeapSample=0;
@@ -141,6 +144,27 @@ uint32_t checksum(const Config& c) {
   return h;
 }
 
+// Public images never include a private header. Bytes 244..255 were unused.
+static_assert(ALBUM_OFFSET+sizeof(AlbumConfig)<=244,"Password overlaps album");
+void loadPublicPassword(){
+  constexpr char alphabet[]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  static_assert(sizeof(alphabet)==33,"32 password symbols");
+  bool valid=EEPROM.read(244)==0xa7&&EEPROM.read(245)==0x53;
+  for(unsigned i=0;i<10;++i){
+    const char c=char(EEPROM.read(246+i));
+    DEVICE_PASSWORD[i]=c;
+    if(!c||!strchr(alphabet,c))valid=false;
+  }
+  if(valid)return;
+  EEPROM.write(244,0xa7);EEPROM.write(245,0x53);
+  for(unsigned i=0;i<10;++i){
+    DEVICE_PASSWORD[i]=alphabet[ESP.random()&31u];
+    EEPROM.write(246+i,DEVICE_PASSWORD[i]);
+  }
+  // If flash fails the in-memory password remains usable for this boot.
+  EEPROM.commit();
+  passwordCreated=true;
+}
 bool loadConfig() {
   EEPROM.begin(256);
   EEPROM.get(0, config);
@@ -198,7 +222,9 @@ void applyBrightness() {
   analogWrite(TFT_BL, 1023u - (1023u * displayConfig.brightness / 100u));
 }
 
+uint32_t firstWifiMs=0,firstSyncStartMs=0,firstNtpMs=0,wifiDrops=0;
 void syncClock() {
+  if(!firstSyncStartMs)firstSyncStartMs=millis();
   configTime(ZONES[displayConfig.zone].rule, "pool.ntp.org", "time.cloudflare.com");
 }
 
@@ -543,12 +569,16 @@ void cpuForm(WebPage& page){
   page+=F("<h2>Display performance</h2><form action='/gif-cpu' method='post'><input type='hidden' name='csrf' value='");
   page+=csrfToken;
   page+=F("'><p>Decoding CPU: ");page+=gifTurbo?"160 MHz requested":"80 MHz";
-  if(player.shortLzw)page+=(player.extendedLzw?F(" / LZW 6"):F(" / LZW 3"));
+  if(gifDeadline)page+=F(" / FIFO 16 + deadline");
+  else if(player.fastFifo)page+=F(" / Single-pass + FIFO 16");
+  else if(player.singlePass)page+=F(" / Single-pass LZW");
+  else if(player.shortLzw)page+=(player.extendedLzw?F(" / LZW 6"):F(" / LZW 3"));
   page+=F(" / 1 KiB");
   if(aap_spi::overlapEnabled)page+=(player.groupRows?F(" / SPI x4"):F(" / SPI x1"));
   page+=F("</p><small>SPI overlap also applies to the clock and weather text. GIF grouping only affects GIF. Defaults return on reboot. 160 MHz may increase heat and power use.</small><button name='mhz' value='80'>Use 80 MHz</button><button name='mhz' value='160'>160 MHz (synchronous)</button><button name='mhz' value='overlap'>160 MHz + SPI x1</button><button name='mhz' value='group'>160 MHz + SPI x4 (0.4.24)</button><button name='mhz' value='short'>LZW 3 + 1 KiB (default)</button>"
     "<button name='mhz' value='long'>Test LZW 6 + 1 KiB</button>"
-    "</form>");
+    "<button name='mhz' value='single'>Single-pass LZW (0.4.28)</button><button name='mhz' value='fifo'>Single-pass + FIFO 16 (0.4.29)</button>"
+    "<button name='mhz' value='deadline'>Test FIFO 16 + deadline</button></form>");
 }
 void quickGif(){
   if(!auth())return;
@@ -847,6 +877,7 @@ void status() {
   json+=F(",\"gif_promotions\":");json+=player.promotions;
   json+=F(",\"gif_read_bytes\":");json+=player.active()?player.readCapacity():0u;
   json+=F(",\"gif_lzw_extended\":");json+=player.extendedLzw?"true":"false";
+  json+=F(",\"gif_single_pass\":");json+=player.singlePass?"true":"false";
   json+=F(",\"gif_long_phrases\":");json+=player.lastExtended;
   json+=F(",\"gif_spi_rows\":");json+=unsigned(aap_spi::overlapEnabled?(player.groupRows?4:1):0);
   json+=F(",\"gif_pipelined\":");json+=player.active()&&player.lastOverlap?"true":"false";
@@ -899,6 +930,7 @@ void setup() {
   WiFi.hostname("aap-smalltv");
   WiFi.setAutoReconnect(true);
   haveConfig = loadConfig();
+  loadPublicPassword();
   loadDisplayConfig();
   if(faultCount&&(displayConfig.mode==MODE_GIF||displayConfig.mode==MODE_CAROUSEL)){gifPaused=true;player.error="Previous reset";}
   aap_weather::load();
@@ -917,11 +949,12 @@ void setup() {
   server.on("/perf.json",HTTP_GET,[]{
     if(!auth())return;
     noCache();
-    char out[352];
-    const int n=snprintf_P(out,sizeof(out),PSTR("{\"version\":\"" AAP_VERSION "\",\"active\":%s,\"cpu_mhz\":%u,\"spi_requested_mhz\":%u,\"frames\":%u,\"late\":%u,\"period_ms\":%u,\"target_ms\":%u,\"draw_us\":%u,\"lzw_io_us\":%u,\"flash_us\":%u,\"expand_us\":%u,\"free_heap\":%u}"),
+    char out[496];
+    const int n=snprintf_P(out,sizeof(out),PSTR("{\"version\":\"" AAP_VERSION "\",\"active\":%s,\"cpu_mhz\":%u,\"spi_requested_mhz\":%u,\"frames\":%u,\"late\":%u,\"period_ms\":%u,\"target_ms\":%u,\"draw_us\":%u,\"lzw_io_us\":%u,\"flash_us\":%u,\"expand_us\":%u,\"free_heap\":%u,\"fifo16\":%s,\"deadline\":%s,\"wifi_at_ms\":%u,\"sync_start_ms\":%u,\"ntp_at_ms\":%u,\"wifi_drops\":%u}"),
       player.active()?"true":"false",unsigned(gifCpuMHz),gifTurbo?40u:32u,
       unsigned(player.framesPlayed),unsigned(player.lateFrames),unsigned(player.lastPeriodMs),
-      unsigned(player.lastTargetMs),unsigned(player.lastDrawUs),unsigned(player.lastDecodeUs),unsigned(player.lastReadUs),unsigned(player.lastExpandUs),unsigned(ESP.getFreeHeap()));
+      unsigned(player.lastTargetMs),unsigned(player.lastDrawUs),unsigned(player.lastDecodeUs),unsigned(player.lastReadUs),unsigned(player.lastExpandUs),unsigned(ESP.getFreeHeap()),
+      player.fastFifo?"true":"false",gifDeadline?"true":"false",unsigned(firstWifiMs),unsigned(firstSyncStartMs),unsigned(firstNtpMs),unsigned(wifiDrops));
     if(n<0||size_t(n)>=sizeof(out)){server.send(500,"text/plain","Metrics overflow");return;}
     server.send(200,"application/json",out);
   });
@@ -943,8 +976,11 @@ void setup() {
     if(maintenance()){unavailable();return;}
     if(server.arg("csrf")!=csrfToken){server.send(403,"text/plain","Session expired");return;}
     const String mhz=server.arg("mhz");
-    if(mhz!="80"&&mhz!="160"&&mhz!="overlap"&&mhz!="group"&&mhz!="short"&&mhz!="long"){server.send(400,"text/plain","Invalid frequency");return;}
-    player.extendedLzw=mhz=="long";
+    if(mhz!="80"&&mhz!="160"&&mhz!="overlap"&&mhz!="group"&&mhz!="short"&&mhz!="long"&&mhz!="single"&&mhz!="fifo"&&mhz!="deadline"){server.send(400,"text/plain","Invalid frequency");return;}
+    gifDeadline=mhz=="deadline";
+    player.fastFifo=mhz=="fifo"||gifDeadline;
+    player.singlePass=mhz=="single"||player.fastFifo;
+    player.extendedLzw=mhz=="long"||player.singlePass;
     player.shortLzw=mhz=="short"||player.extendedLzw;
     player.groupRows=mhz=="group"||player.shortLzw;aap_spi::overlapEnabled=mhz=="overlap"||player.groupRows;gifTurbo=mhz!="80";gifCpuMHz=0;resetSlides();
     quickGif();
@@ -989,7 +1025,7 @@ void setup() {
     restoreOtaSleep();
   });
   ArduinoOTA.onEnd([]{otaResult="success";});
-  settimeofday_cb([](bool from_sntp) { if(from_sntp) markTraffic(); });
+  settimeofday_cb([](bool from_sntp) { if(from_sntp){if(!firstNtpMs)firstNtpMs=millis();markTraffic();} });
   server.begin();
   Serial.println(PRODUCT);
 }
@@ -1011,8 +1047,8 @@ void loop() {
   const bool connected = WiFi.status() == WL_CONNECTED;
   if (connected != wasConnected) {
     wasConnected = connected;
-    if (connected) { connectedSince = now; connectPending = false; wifiRssi=WiFi.RSSI();lastRssiAt=now;clockSyncPending=true; }
-    else { offlineSince = now;wifiRssi=-127; }
+    if (connected) { if(!firstWifiMs)firstWifiMs=now; connectedSince = now; connectPending = false; wifiRssi=WiFi.RSSI();lastRssiAt=now;clockSyncPending=true; }
+    else { if(firstWifiMs)++wifiDrops; offlineSince = now;wifiRssi=-127; }
   }
   if (!connected && connectPending && now - connectStarted >= CONNECT_TIMEOUT) {
     connectPending = false;
@@ -1054,6 +1090,18 @@ void loop() {
     currentPage="";
   }
   if(connected&&clockSyncPending){syncClock();clockSyncPending=false;}
+  if(now-normalStartedAt>=30000u)passwordCreated=false;
+  if(passwordCreated&&now-normalStartedAt<30000u){
+    if(currentPage!="PAIR"){
+      tft.fillScreen(ST77XX_BLACK);
+      line(42,"AAP PUBLIC BUILD",ST77XX_CYAN,2);
+      line(90,"Web login: aap",ST77XX_WHITE,2);
+      line(126,DEVICE_PASSWORD,ST77XX_YELLOW,2);
+      line(176,"Save this password",ST77XX_WHITE);
+      currentPage="PAIR";
+    }
+    delay(10);return;
+  }
   if(!stableRecorded&&now-normalStartedAt>=aap_recovery::STABLE_MS){stableRecorded=true;faultCount=0;aap_recovery::store(0);}
   if(albumReceiving()){delay(1);return;}
   if(httpQuietUntil&&int32_t(now-httpQuietUntil)<0){delay(1);return;}
@@ -1069,6 +1117,10 @@ void loop() {
     lastRenderAt = now;
     renderDisplay();
   }
-  if(player.decoding())yield();
+  // Only yield through the final millisecond or when already late.
+  // Never spin here: each pass services HTTP and tick() checks the real deadline.
+  const bool nearFrame=gifDeadline&&actualMode==MODE_GIF&&player.active()&&
+                       !webPage.busy()&&player.dueNow(millis()+1u);
+  if(player.decoding()||nearFrame)yield();
   else delay((webPage.busy()||actualMode==MODE_GIF)?1:10);
 }
