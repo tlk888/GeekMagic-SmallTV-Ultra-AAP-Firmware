@@ -23,6 +23,26 @@ A desktop clock, weather display and animated GIF player for the ESP-12F SmallTV
 
 In **GIF & carousel**, choose **Playlist (slot order)**. With two GIFs selected for playback, a full cycle can be clock → forecast → GIF 1 → GIF 2 → clock. **Seconds per GIF** controls each file. **Seconds per screen** controls the other screens and a fixed GIF slot.
 
+## Chasing 25 FPS
+
+**14.06 → 24.83 FPS (+77%)** on a 240 × 240 test GIF. ESP8266, 160 MHz CPU, 40 MHz SPI. These are averages from individual runs on the device. Frame content and GIF delays affect playback speed.
+
+| Version | Change | FPS |
+|---|---|---:|
+| 0.4.22 | Switched from packed 12-bit LZW parent indices to 16-bit entries when RAM allowed | 14.06 |
+| 0.4.23 | Prepared the next pixels while SPI sent the previous batch | 17.71 |
+| 0.4.24 | Batched up to four rows per transfer at the same SPI clock | 19.96 |
+| 0.4.25 | Emitted short LZW sequences directly | 22.44 |
+| 0.4.28 | Decoded long sequences in one pass without retracing prefixes | 23.56 |
+| 0.4.29 | Unrolled 16 FIFO writes for full bursts | 24.35 |
+| 0.4.30 | Replaced sleep with `yield()` in the last millisecond before the frame deadline | **24.83** |
+
+**The last half FPS mattered.** Late frames dropped from 100 of 685 (14.6%) in 0.4.29 to 40 of 671 (6.0%) in 0.4.30. The GIF’s own delays stayed intact.
+
+**What we dropped.** Our custom AAP files were larger than GIFs in testing. A 2 KiB read buffer showed no clear advantage. We kept standard GIFs and a 1 KiB buffer.
+
+**Album playback.** In 0.4.31 we reused buffers across files and skipped the screen clear before an opaque full-screen first frame. Acceleration has been automatic since 0.4.32. Check `gif_avg_fps` in `/status.json` and `gap_ms` in `/perf.json` for the time between files.
+
 ## Before installing
 
 Check the hardware first. This build targets an ESP8266 ESP-12F, 4 MiB flash and a 240 × 240 ST7789. Other SmallTV models may use incompatible hardware. Keep a working backup and a recovery plan. These instructions cover **existing AAP installations**. Compatibility with a factory updater is unverified. A failed boot may require serial recovery.
