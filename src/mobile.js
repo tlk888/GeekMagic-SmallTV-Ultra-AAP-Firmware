@@ -22,9 +22,13 @@ body a,body output,#gifSummary{color:var(--a)}body progress{width:100%;accent-co
 .pair,.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .tiles button{font-size:15px;margin:0;color:#18334e;background:#e6f0fa;min-height:60px}
 .tiles button[aria-pressed=true]{color:var(--a);box-shadow:inset 0 0 0 2px var(--a);background:#d8ebff}
-.dock{display:flex;position:fixed;z-index:10;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,640px);padding:9px 10px calc(9px + env(safe-area-inset-bottom));background:#ffffff;border-top:1px solid var(--line);gap:4px;flex-wrap:nowrap}
-.dock a{display:flex;align-items:center;justify-content:center;flex:1;padding:8px 3px;text-decoration:none;text-align:center;color:#516a83;font-size:14px;font-weight:650;border-radius:12px;min-height:52px;background:none}
-.dock [aria-current]{background:#d8ebff;color:var(--a)}
+.dock{position:fixed;z-index:10;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,640px);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:7px 5px calc(7px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #d5e2ef;box-shadow:0 -4px 20px #16395f0a}
+.dock a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:7px 0;min-height:60px;text-decoration:none;color:#536d86;font-size:clamp(10px,2.85vw,13px);line-height:1.2;font-weight:600;letter-spacing:-.15px;border-radius:14px;touch-action:manipulation}
+.dock svg{width:24px;height:24px;flex-shrink:0}
+.dock a[aria-current]{background:#e2f0ff;color:#115eaf}
+.dock a[aria-current] svg{stroke-width:2}
+.dock a:focus-visible{outline:2px solid var(--a);outline-offset:-2px}
+.dock a:active{background:#edf5ff}
 #gifResult{max-width:100%;margin:12px auto;border:6px solid white;border-radius:14px;background:black}
 #gifResult:not([hidden]){display:block}#uploadProgress,#otaStatus{color:#884800}
 .framing{border:none;margin:12px 0;padding:0;min-width:0}.framing legend{font-weight:650;font-size:15px}
@@ -37,8 +41,17 @@ body a,body output,#gifSummary{color:var(--a)}body progress{width:100%;accent-co
 #trimRail input::-moz-range-thumb{box-sizing:border-box;background:#fff;border:3px solid var(--a);border-radius:50%;width:26px;height:26px;pointer-events:auto;cursor:grab}
 #trimRail input::-moz-range-track{background:transparent}
 #trimRail input:focus-visible{outline:2px solid #3884ca}
-.dock a{font-size:clamp(11px,3.35vw,14px);padding-inline:1px;min-width:0}
-form[action="/album/settings"] label{display:block}
+
+form[action="/album/settings"] label,form[action="/settings"] label{display:block}
+.duration{display:flex;align-items:center;gap:8px;min-height:62px;border-top:1px solid var(--line);padding:6px 0}
+.duration>:first-child{flex:1;min-width:0}.duration input[type=number]{width:75px;flex-shrink:0;margin:0;text-align:center;padding:6px}
+.duration label{display:flex;align-items:center;line-height:1.2}.duration input[type=checkbox]{flex-shrink:0;margin:6px 10px 6px 0}
+.duration a{text-decoration:none}.duration button{width:auto;margin:0;padding:8px;font-size:14px}
+body button.danger{color:#a12739;background:#fff0f2}
+#storage form{padding:0;border:0}
+form[action="/display"] .tiles{gap:12px}form[action="/display"] .tiles button{min-height:76px}
+form[action="/display"] .tiles button:last-child:nth-child(odd){grid-column:1/-1}
+form[action="/display"] button[type=submit]{margin:16px 0 0}
 .still:not([hidden]){display:block;position:sticky;top:6px;z-index:2;margin:auto;border:4px solid white;border-radius:12px;box-shadow:0 2px 10px #16395f33}
 #grade{padding:8px 12px}#grade label{display:block;margin:0}#grade output{float:right;font-variant-numeric:tabular-nums}
 #grade input{margin:0}#grade summary{margin:0}#compare{touch-action:none;user-select:none;-webkit-touch-callout:none}
@@ -54,11 +67,21 @@ if(!document.fullscreenEnabled||!root.requestFullscreen)btn.hidden=true;
 btn.onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await root.requestFullscreen()}catch{btn.textContent="Unavailable"}};
 document.addEventListener("fullscreenchange",()=>btn.textContent=document.fullscreenElement?"Exit":"Full screen");
 const dock=document.createElement("nav");dock.className="dock";
-for(const [path,name] of [["/","Display"],["/weather","Weather"],["/album","Album"],["/carousel","Carousel"],["/update","Update"]]){
-  const a=document.createElement('a');a.href=path;a.textContent=name;dock.append(a);
+const links=[
+  ["/","Display",'<rect x="2.5" y="4" width="19" height="13" rx="2.6"/><path d="M12 17v3.5M8 20.5h8"/>'],
+  ["/album","Album",'<rect x="3" y="3" width="18" height="18" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3.5 17 4-4a1.5 1.5 0 0 1 2.1 0l2 2 4.1-4.1a1.5 1.5 0 0 1 2.1 0l3.2 3.2"/>'],
+  ["/carousel","Carousel",'<rect x="6.8" y="4" width="10.4" height="16" rx="2"/><path d="M3.5 6H3a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h.5M20.5 6h.5a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-.5"/>'],
+  ["/settings","Settings",'<circle cx="12" cy="12" r="3.2"/><path d="M19.67,10.09 21.88,10.44 21.88,13.56 19.67,13.91 18.77,16.07 20.09,17.88 17.88,20.09 16.07,18.77 13.91,19.67 13.56,21.88 10.44,21.88 10.09,19.67 7.93,18.77 6.12,20.09 3.91,17.88 5.23,16.07 4.33,13.91 2.12,13.56 2.12,10.44 4.33,10.09 5.23,7.93 3.91,6.12 6.12,3.91 7.93,5.23 10.09,4.33 10.44,2.12 13.56,2.12 13.91,4.33 16.07,5.23 17.88,3.91 20.09,6.12 18.77,7.93Z"/>'],
+  ["/update","Update",'<path d="M12 16V3m-5 5 5-5 5 5M3 14v4a2.5 2.5 0 0 0 2.5 2.5h13A2.5 2.5 0 0 0 21 18v-4"/>']
+];
+for(const [path,name,icon] of links){
+  const a=document.createElement("a");a.href=path;
+  a.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icon+'</svg>';
+  const caption=document.createElement("span");caption.textContent=name;a.append(caption);dock.append(a);
 }
 document.body.append(dock);
-if(location.pathname==="/"&&location.hash==="#weather")location.replace("/weather");
+document.querySelectorAll("button[name=remove]").forEach(b=>b.onclick=()=>confirm(root.lang==="ru"?"Удалить GIF №"+b.value+"?":"Delete GIF "+b.value+"?"));
+if(location.pathname==="/"&&location.hash==="#weather")location.replace("/settings#weather");
 for(const a of dock.children)if(a.getAttribute("href")===location.pathname)a.setAttribute('aria-current','page');
 const modes=document.querySelector('select[name=mode]');
 if(modes){
@@ -69,15 +92,33 @@ if(modes){
     b.onclick=()=>{modes.value=b.value;mark()};tiles.append(b);
   }
   modes.parentElement.after(tiles);modes.parentElement.hidden=true;mark();
+}
+const settingsForm=document.querySelector('form[action="/settings"]');
+if(settingsForm){
   const help=document.createElement("details");
   help.innerHTML="<summary>Add to home screen</summary>Open the browser menu on Android or Share on iPhone, then choose Add to Home Screen. Local HTTP may create a shortcut only. Use Full screen where supported. The clock must be online.";
-  document.body.append(help);
+  settingsForm.parentElement.append(help);
+  const storage=document.getElementById("storage");
+  if(storage&&location.hash==="#storage"){storage.open=true;storage.scrollIntoView();}
+
 }
 // Keep protocol strings and user-entered names untouched. Remember the source
 // text to support immediate language changes without rebuilding controls.
 const selector=document.querySelector('select[name=language]');
 const ru=Object.fromEntries(`Display|Экран
 Weather|Погода
+Settings|Настройки
+Apply|Применить
+Save settings|Сохранить настройки
+Save playlist|Сохранить плейлист
+Delete|Удалить
+Album storage|Память альбома
+Storage unavailable|Хранилище недоступно
+LittleFS capacity|Объём LittleFS
+Formatting or changing capacity erases the entire album. Download GIFs first. Older firmware cannot use the expanded album.|Форматирование или смена объёма удалит все GIF. Сначала скачайте их. Старые прошивки не поддерживают расширенный альбом.
+Erase all album files|Удалить все файлы альбома
+Format LittleFS|Форматировать LittleFS
+GIF playback follows the album selection and timings.|Выбор GIF и длительность показа каждого файла задаются в альбоме.
 Album|Альбом
 Carousel|Карусель
 Update|Обновить

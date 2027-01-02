@@ -1,10 +1,14 @@
 # Changelog
 
-## 0.4.34 (release candidate)
+## 0.5.0
 
-- A shared Russian / English setting controls the web dashboard and device screens. The existing display settings layout is preserved.
-- Display and Weather now use separate pages. Saving weather settings returns to /weather. Wind speed and units align with the arrow.
-- Carousel settings have their own page. Wind arrows include compass labels.
+- Five mobile tabs with inline icons. Settings groups diagnostics, language, brightness, time zone, weather and album storage.
+- Each GIF and carousel screen has its own duration. A complete album selection occupies one carousel turn.
+- Optional destructive LittleFS reformat at 1000 or 2024 KiB. Existing devices default to the old region. The build verifies the OTA boundary and EEPROM address.
+- Clock wind speed is centred against the arrow and bearing together. Charts use spaced ranges. Sun and Moon shows the lunar quarter and larger rise and set times.
+## 0.4.34 RC (v0.4.34-rc.1)
+
+- This snapshot has separate Display and Weather tabs and the original 1000 KiB filesystem.
 - Browser previews pause during drag. Smooth edges, brightness, contrast, saturation, warmth and hue are applied before GIF palette reduction.
 
 - Light blue mobile dashboard. Album defaults to square crop at 240 × 240, with optional ordered dithering and dual trim handles linked to frame numbers. Oversize clips require explicit editing.
@@ -12,7 +16,7 @@
 
 - The clock shows wind direction, speed, humidity, local pressure in mmHg and the daily temperature range. Month length is on the right.
 - Hourly charts pair temperature with precipitation probability and wind with pressure. Five-day rows include weekdays, dominant wind direction and maximum speed.
-- Sun & Moon shows local rise and set times, three twilight levels and approximate lunar illumination. Select new screens in Carousel to include them in an existing carousel.
+- Sun & Moon shows local rise and set times, three twilight levels and approximate lunar illumination. Select new screens in Album to include them in an existing carousel.
 - The mobile UI includes home-screen icons, a manifest and a fullscreen control on supported browsers. Direct LAN HTTP only. Installation depends on the browser.
 - GIF and animated WebP editing includes frame trimming, frame-rate limiting, speed adjustment, white square crop, encoded preview and estimated storage after upload.
 - OTA shows transfer progress separately from the firmware acknowledgement.

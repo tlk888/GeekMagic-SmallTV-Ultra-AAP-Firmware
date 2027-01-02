@@ -15,7 +15,7 @@
 
 #include "extra_screens.h"
 
-#define AAP_VERSION "0.4.34"
+#define AAP_VERSION "0.5.0"
 #define AAP_HEAD "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>" \
  "<meta name='theme-color' content='#eef4fa'><meta name='apple-mobile-web-app-capable' content='yes'><meta name='mobile-web-app-capable' content='yes'>" \
  "<meta name='apple-mobile-web-app-title' content='SmallTV'><link rel='apple-touch-icon' href='/icon192.png'><link rel='manifest' href='/app.webmanifest'>" \
@@ -84,14 +84,64 @@ constexpr bool gifTurbo=true; // GIF slices only. Boot and recovery stay at boar
 uint32_t gifCpuMHz=0;
 uint32_t lastHeapSample=0;
 uint32_t albumChecksum(const AlbumConfig& c){return c.magic^(uint32_t(c.slot)<<24)^(uint32_t(c.slideSeconds)<<16)^(uint32_t(c.gifSeconds)<<8)^c.mask^0x75A12E90u;}
+// Preserve bytes 0..255, including the public password and the legacy album.
+constexpr int TIMING_OFFSET=256;
+struct Timings {
+  uint32_t magic;
+  uint8_t gif[aap_gif::SLOTS],screen[CAROUSEL_COUNT],volume,padding[2];
+  uint32_t hash;
+};
+static_assert(sizeof(Timings)==32,"Unexpected playback layout");
+Timings timings{};
+uint32_t timingHash(const Timings& t){
+  uint32_t h=2166136261u;
+  const uint8_t* p=reinterpret_cast<const uint8_t*>(&t);
+  for(unsigned i=0;i<offsetof(Timings,hash);++i)h=(h^p[i])*16777619u;
+  return h;
+}
+uint8_t gifSeconds(unsigned slot){
+  return slot>=1&&slot<=aap_gif::SLOTS?timings.gif[slot-1]:albumConfig.gifSeconds;
+}
+uint32_t gifPeriod(){return uint32_t(gifSeconds(gifSlot))*1000u;}
+uint32_t pagePeriod(){return uint32_t(timings.screen[carIndex])*1000u;}
+constexpr uint32_t STORAGE_END=0x3fa000;
+bool validLayout(){
+  return ESP.getFlashChipRealSize()==0x400000u&&FS_PHYS_ADDR==0x200000u&&
+    FS_PHYS_ADDR+FS_PHYS_SIZE==STORAGE_END&&FS_PHYS_BLOCK==8192;
+}
+bool selectVolume(uint8_t volume){
+  if(!validLayout()||volume>1)return false;
+  const uint32_t start=volume?FS_PHYS_ADDR:0x300000u;
+  // The linker always reserves the maximum filesystem, also for OTA.
+  auto* impl=new(std::nothrow) littlefs_impl::LittleFSImpl(start,STORAGE_END-start,FS_PHYS_PAGE,FS_PHYS_BLOCK,5);
+  if(!impl)return false;
+  LittleFS.end();
+  LittleFS=fs::FS(fs::FSImplPtr(impl));
+  return LittleFS.setConfig(LittleFSConfig(false));
+}
 void loadAlbum(){
   AlbumConfig c{};EEPROM.get(ALBUM_OFFSET,c);
   if(c.magic==ALBUM_MAGIC&&c.checksum==albumChecksum(c)&&c.slot<=aap_gif::SLOTS&&c.slideSeconds>=5&&c.slideSeconds<=120&&c.gifSeconds>=5&&c.gifSeconds<=120&&c.mask>0&&c.mask<=CAROUSEL_MASK)albumConfig=c;
   albumConfig.mask&=CAROUSEL_MASK;
   if(!albumConfig.mask)albumConfig.mask=1;
   albumConfig.checksum=albumChecksum(albumConfig);
+  EEPROM.get(TIMING_OFFSET,timings);
+  if(timings.magic!=0x41415054u||timings.hash!=timingHash(timings)||timings.volume>1){
+    timings=Timings{};timings.magic=0x41415054u;
+    memset(timings.gif,albumConfig.gifSeconds,sizeof timings.gif);
+    memset(timings.screen,albumConfig.slideSeconds,sizeof timings.screen);
+    timings.hash=timingHash(timings);
+  }
 }
-bool saveAlbum(AlbumConfig c){c.checksum=albumChecksum(c);EEPROM.put(ALBUM_OFFSET,c);if(!EEPROM.commit())return false;albumConfig=c;return true;}
+bool savePlayback(AlbumConfig c,Timings t){
+  c.checksum=albumChecksum(c);t.hash=timingHash(t);
+  EEPROM.put(ALBUM_OFFSET,c);EEPROM.put(TIMING_OFFSET,t);
+  if(!EEPROM.commit()){
+    EEPROM.put(ALBUM_OFFSET,albumConfig);EEPROM.put(TIMING_OFFSET,timings);
+    return false;
+  }
+  albumConfig=c;timings=t;return true;
+}
 constexpr uint8_t DEFAULT_ZONE = 1;
 aap_spi::FastST7789 tft(TFT_CS, TFT_DC, TFT_RST);
 ESP8266WebServer server(80);
@@ -179,7 +229,7 @@ void loadPublicPassword(){
 }
 #endif
 bool loadConfig() {
-  EEPROM.begin(256);
+  EEPROM.begin(TIMING_OFFSET+sizeof(Timings));
   EEPROM.get(0, config);
   return config.magic == CONFIG_MAGIC && config.ssid[0] != '\0' &&
          config.ssid[32] == '\0' && config.psk[64] == '\0' &&
@@ -293,14 +343,14 @@ void leaveService(){
 bool screenAllowed(unsigned i){return (CAROUSEL_MASK&albumConfig.mask&(1u<<i))&&(CAROUSEL_MODES[i]!=MODE_GIF||gifAvailable());}
 uint8_t chooseScreen(uint32_t now){
   if(displayConfig.mode!=MODE_CAROUSEL)return displayConfig.mode;
-  bool advance=slideReset||now-slideStarted>=uint32_t(albumConfig.slideSeconds)*1000u;
+  bool advance=slideReset||now-slideStarted>=pagePeriod();
   // In playlist mode the entire ordered album occupies one carousel turn.
   // The slot timer starts when the player opens each file, after any web wait.
-  if(!slideReset&&CAROUSEL_MODES[carIndex]==MODE_GIF&&!albumConfig.slot){
+  if(!slideReset&&CAROUSEL_MODES[carIndex]==MODE_GIF){
     if(player.active()){
-      if(player.decoding()||now-gifStarted<uint32_t(albumConfig.gifSeconds)*1000u)return MODE_GIF;
-      if(!nextGif)nextGif=aap_gif::nextSlot(gifSlot);
-      if(nextGif>unsigned(gifSlot))return MODE_GIF;
+      if(player.decoding()||now-gifStarted<gifPeriod())return MODE_GIF;
+      if(!albumConfig.slot&&!nextGif)nextGif=aap_gif::nextSlot(gifSlot);
+      if(!albumConfig.slot&&nextGif>unsigned(gifSlot))return MODE_GIF;
       // Wrapped to the first slot. A GIF-only carousel selects GIF again.
       advance=true;
     }else if(gifAvailable())return MODE_GIF;
@@ -364,9 +414,9 @@ void renderDisplay() {
   }
   if(actualMode==MODE_GIF&&player.active()&&
      (displayConfig.mode==MODE_GIF||(displayConfig.mode==MODE_CAROUSEL&&!slideReset&&
-       (!albumConfig.slot||now-slideStarted<uint32_t(albumConfig.slideSeconds)*1000u)))&&
+       (!albumConfig.slot||now-gifStarted<gifPeriod())))&&
      aap_weather::phase==aap_weather::IDLE&&
-     (albumConfig.slot||player.decoding()||now-gifStarted<uint32_t(albumConfig.gifSeconds)*1000u)){
+     (albumConfig.slot||player.decoding()||now-gifStarted<gifPeriod())){
     playGifSlice(now);return;
   }
   const uint8_t mode=chooseScreen(now);
@@ -391,7 +441,7 @@ void renderDisplay() {
     if(!gifAvailable()){if(currentPage!="GIF EMPTY"){currentPage="GIF EMPTY";tft.fillScreen(0);centerText(100,aap_face::tr("НЕТ GIF","NO GIF FILES"),2,ST77XX_WHITE);centerText(130,aap_face::tr("Загрузите через /album","Upload via /album"),1,ST77XX_CYAN);}return;}
 
     bool switching=false;
-    if(player.active()&&!player.decoding()&&!albumConfig.slot&&now-gifStarted>=uint32_t(albumConfig.gifSeconds)*1000u){
+    if(player.active()&&!player.decoding()&&!albumConfig.slot&&now-gifStarted>=gifPeriod()){
       const int next=nextGif?int(nextGif):aap_gif::nextSlot(gifSlot);
       if(next&&next!=gifSlot){
         transitionFrom=player.lastFrameDoneMs();
@@ -619,21 +669,32 @@ void root() {
   if (!auth()) return;
   noCache();
   holdGifForWeb();
-  const bool showSetup=apActive && server.client().localIP() == WiFi.softAPIP();
-  webPage.render([&](WebPage& page){
-  page += F(
-    AAP_HEAD
-    "<title>AAP SmallTV</title><style>body{background:#eef4fa;color:#18334e;font:16px system-ui}a{color:#125eaf}</style>"
-    "<h1>SmallTV Ultra</h1><p>Firmware " AAP_VERSION " &middot; <a href='/status.json'>Diagnostics</a></p>"
-    "<nav><a href='/weather'>Weather</a> &middot; <a href='/album'>Album</a> &middot; <a href='/carousel'>Carousel</a> &middot; <a href='/update'>Update</a></nav>");
-  page += F("<h2>Display</h2><form action='/display' method='post'><input type='hidden' name='csrf' value='");
-  page += csrfToken;
-  page += F("'><label>Language <select name='language'><option value='0'>Русский</option><option value='1'");
-  if(aap_face::english)page+=F(" selected");
-  page+=F(">English</option></select></label><label>Screen <select name='mode'>");
+  webPage.render([](WebPage& page){
+    page+=F(AAP_HEAD "<title>AAP SmallTV</title><nav><a href='/settings'>Settings</a> <a href='/album'>Album</a> <a href='/carousel'>Carousel</a> <a href='/update'>Update</a></nav>");
+    if(aap_face::english)page+=F("<i hidden id=langEN></i>");
+    page+=F("<form action='/display' method='post'><input type='hidden' name='csrf' value='");page+=csrfToken;
+    page+=F("'><label>Screen <select name='mode'>");
   const uint8_t modes[]={MODE_CLOCK,MODE_FORECAST,MODE_DAILY,MODE_SKY,MODE_GIF,MODE_CAROUSEL,MODE_SYSTEM};
   const char* labels[]={"Calendar clock","24-hour charts","5-day forecast","Sun & Moon","Animated GIF album","Auto carousel","System information"};
   for(unsigned i=0;i<sizeof(modes);++i){page+=F("<option value='");page+=String(modes[i]);page+="'";if(displayConfig.mode==modes[i])page+=F(" selected");page+='>';page+=labels[i];page+=F("</option>");}
+    page+=F("</select></label><button type='submit'>Apply</button></form>");
+  });
+}
+
+void settingsPage(){
+  if(maintenance()){servicePage();return;}
+  if(!auth())return;
+  noCache();holdGifForWeb();
+  const bool showSetup=apActive && server.client().localIP()==WiFi.softAPIP();
+  FSInfo info{};
+  const bool mounted=fsReady&&LittleFS.info(info);
+  webPage.render([&](WebPage& page){
+  page+=F(AAP_HEAD "<title>AAP Settings</title><h1>Settings</h1><p>Firmware " AAP_VERSION " &middot; <a href='/status.json'>Diagnostics</a></p>"
+    "<form action='/settings' method='post'><input type='hidden' name='csrf' value='");
+  page+=csrfToken;
+  page+=F("'><label>Language <select name='language'><option value='0'>Русский</option><option value='1'");
+  if(aap_face::english)page+=F(" selected");
+  page+=F(">English</option>");
   page += F("</select></label><label>Brightness (%) <input type='range' name='brightness' min='10' max='75' oninput=\"this.nextElementSibling.value=this.value+'%'\" value='");
   page += String(displayConfig.brightness);
   page += F("'><output>");page+=String(displayConfig.brightness);page+=F("%</output></label><label>Time zone <select name='zone'>");
@@ -642,7 +703,19 @@ void root() {
     if (displayConfig.zone == i) page += F(" selected");
     page += '>'; page += ZONES[i].label; page += F("</option>");
   }
-  page += F("</select></label><button type='submit'>Apply display settings</button></form>");
+  page += F("</select></label><button type='submit'>Save settings</button></form>");
+  page+=F("<div id='weather'>");
+  aap_weather::appendForm(page,csrfToken);
+  page+=F("</div><details id='storage'><summary>Album storage</summary>");
+  if(mounted){page+=F("<p>Storage: ");page+=String(info.usedBytes/1024);page+=F(" / ");page+=String(info.totalBytes/1024);page+=F(" KiB</p>");}
+  else page+=F("<p>Storage unavailable</p>");
+  page+=F("<form action='/album/init' method='post'><input type='hidden' name='csrf' value='");page+=csrfToken;
+  page+=F("'><label>LittleFS capacity<select name='volume'><option value='0'>1000 KiB</option><option value='1'");
+  if(timings.volume)page+=F(" selected");
+  page+=F(">2024 KiB</option></select></label>"
+    "<p>Formatting or changing capacity erases the entire album. Download GIFs first. Older firmware cannot use the expanded album.</p>"
+    "<label><input type='checkbox' name='confirm' value='erase' required>Erase all album files</label>"
+    "<button class='danger' type='submit'>Format LittleFS</button></form></details>");
   if (showSetup) {
     page += F(
     "<h2>Device Wi-Fi setup</h2><p>Connect directly to the device's protected setup access point to configure its network.</p>"
@@ -761,48 +834,31 @@ bool parseNumber(const String& value, uint8_t minimum, uint8_t maximum, uint8_t&
   return true;
 }
 
-void displaySetup() {
-  if (!auth()) return;
-  noCache();
-  if (server.arg("csrf") != csrfToken) {
-    server.send(403, F("text/plain"), F("Session expired. Reload the page and try again."));
-    return;
-  }
-  uint8_t brightness, mode, zone;
-  if (!parseNumber(server.arg("brightness"), BRIGHTNESS_MIN, BRIGHTNESS_MAX, brightness) ||
-      !parseNumber(server.arg("mode"), MODE_CLOCK, MODE_SKY, mode) || !modeValid(mode) ||
-      !parseNumber(server.arg("zone"), 0, ZONE_COUNT - 1, zone)) {
-    server.send(400, F("text/plain"), F("Invalid display settings."));
-    return;
-  }
-  const bool zoneChanged = zone != displayConfig.zone;
-  uint8_t language=displayConfig.language;
-  if(server.hasArg("language")&&!parseNumber(server.arg("language"),0,1,language)){
-    server.send(400,"text/plain","Invalid language");return;
-  }
-  if (!saveDisplayConfig(brightness, mode, zone, language)) {
-    server.send(500, F("text/plain"), F("Cannot save display settings."));
-    return;
-  }
-  aap_face::english=language==1;calendarFace.reset();currentPage="";
-  gifPaused=false;
-  applyBrightness();
-  if (zoneChanged && WiFi.status() == WL_CONNECTED) syncClock();
-  resetSlides();
-  server.sendHeader(F("Location"), F("/"));
-  server.send(303, F("text/plain"), F("Saved"));
-}
-
-void weatherPage(){
-  if(maintenance()){servicePage();return;}
+void displaySetup(bool settings=false) {
   if(!auth())return;
   noCache();
-  holdGifForWeb();
-  webPage.render([](WebPage& page){
-    page+=F(AAP_HEAD "<title>AAP Weather</title><nav><a href='/'>Display settings</a></nav>");
-    if(aap_face::english)page+=F("<i hidden id=langEN></i>");
-    aap_weather::appendForm(page,csrfToken);
-  });
+  if(server.arg("csrf")!=csrfToken){server.send(403,"text/plain","Session expired");return;}
+  uint8_t mode=displayConfig.mode,zone=displayConfig.zone,brightness=displayConfig.brightness,language=displayConfig.language;
+  if(settings){
+    if(!parseNumber(server.arg("brightness"),BRIGHTNESS_MIN,BRIGHTNESS_MAX,brightness)||
+       !parseNumber(server.arg("zone"),0,ZONE_COUNT-1,zone)||
+       !parseNumber(server.arg("language"),0,1,language)){
+      server.send(400,"text/plain","Invalid settings");return;
+    }
+  }else if(!parseNumber(server.arg("mode"),MODE_CLOCK,MODE_SKY,mode)||!modeValid(mode)){
+    server.send(400,"text/plain","Invalid screen");return;
+  }
+  const bool zoneChanged=zone!=displayConfig.zone;
+  if(!saveDisplayConfig(brightness,mode,zone,language)){
+    server.send(500,"text/plain","Cannot save display settings");return;
+  }
+  aap_face::english=language==1;calendarFace.reset();currentPage="";
+  if(!settings)gifPaused=false;
+  if(settings)applyBrightness();
+  if(zoneChanged&&WiFi.status()==WL_CONNECTED)syncClock();
+  resetSlides();
+  server.sendHeader("Location",settings?"/settings":"/");
+  server.send(303,"text/plain","Saved");
 }
 
 void weatherSetup(){
@@ -817,7 +873,7 @@ void weatherSetup(){
   uint8_t minutes=0;
   if(!parseNumber(server.arg("interval"),5,60,minutes)||!aap_weather::intervalValid(minutes)){server.send(400,"text/plain","Invalid refresh interval");return;}
   if(!aap_weather::save(lat,lon,city,minutes)){server.send(500,"text/plain","Cannot save weather settings");return;}
-  server.sendHeader("Location","/weather");server.send(303,"text/plain","Saved");
+  server.sendHeader("Location","/settings#weather");server.send(303,"text/plain","Saved");
 }
 
 void browserWeather(){
@@ -944,7 +1000,8 @@ void status() {
   json+=F(",\"gif_target_ms\":");json+=player.lastTargetMs;
   json+=F(",\"gif_frame_pixels\":");json+=player.lastFramePixels;
   json+=F(",\"gif_fps\":");if(player.lastPeriodMs)json+=String(1000.0f/player.lastPeriodMs,1);else json+="null";
-  json+=F(",\"carousel_interval_s\":");json+=albumConfig.slideSeconds;
+  json+=F(",\"carousel_interval_s\":");json+=(actualMode==MODE_GIF?gifSeconds(gifSlot):timings.screen[carIndex]);
+  json+=F(",\"album_size_kib\":");json+=timings.volume?2024:1000;
   json+=F(",\"http_slow_responses\":");json+=httpSlowResponses;
   json+=F(",\"http_page_aborts\":");json+=httpAborts;
   json+=F(",\"http_stalls\":");json+=httpStalls;
@@ -1004,7 +1061,9 @@ void setup() {
   server.on("/", HTTP_GET, root);
   server.on("/wifi", HTTP_POST, wifiSetup);
   server.on("/display",HTTP_POST,[]{if(maintenance())unavailable();else displaySetup();});
-  server.on("/weather",HTTP_GET,weatherPage);
+  server.on("/settings",HTTP_GET,settingsPage);
+  server.on("/settings",HTTP_POST,[]{if(maintenance())unavailable();else displaySetup(true);});
+  server.on("/weather",HTTP_GET,[]{server.sendHeader("Location","/settings#weather");server.send(303,"text/plain","Moved");});
   server.on("/weather",HTTP_POST,[]{if(maintenance())unavailable();else weatherSetup();});
   server.on("/weather/data",HTTP_POST,[]{if(maintenance())unavailable();else browserWeather();});
   server.on("/status.json", HTTP_GET, status);
@@ -1026,6 +1085,7 @@ void setup() {
   server.on("/album/gif.js",HTTP_GET,[]{if(maintenance()){unavailable();return;}if(auth()){holdGifForWeb();webPage.asset(GIF_GZ,sizeof(GIF_GZ));}});
   server.on("/weather.js",HTTP_GET,[]{if(maintenance()){unavailable();return;}if(auth()){holdGifForWeb();webPage.asset(WEATHER_GZ,sizeof(WEATHER_GZ));}});
   server.on("/album/init",HTTP_POST,[]{if(maintenance())unavailable();else initAlbum();});
+  server.on("/carousel",HTTP_POST,[]{if(maintenance())unavailable();else carouselSettings();});
   server.on("/album/settings",HTTP_POST,[]{if(maintenance())unavailable();else albumSettings();});
   server.on("/album/delete",HTTP_POST,[]{if(maintenance())unavailable();else deleteAlbum();});
   server.on("/album/file",HTTP_GET,[]{if(maintenance())unavailable();else viewGif();});
@@ -1050,7 +1110,7 @@ void setup() {
     if(client&&method=="GET")client->setNoDelay(true);
     markTraffic();
     if(uri!="/status.json"&&uri!="/perf.json"&&uri!="/v.json"&&uri!="/favicon.ico"&&
-       !(method=="GET"&&(uri=="/"||uri=="/weather"||uri=="/gif-cpu"||uri=="/update"||uri=="/weather.js"||uri=="/album/gif.js"||uri=="/mobile.js"||uri=="/app.webmanifest"||uri=="/icon192.png"||uri=="/icon512.png"))){
+       !(method=="GET"&&(uri=="/"||uri=="/settings"||uri=="/weather"||uri=="/gif-cpu"||uri=="/update"||uri=="/weather.js"||uri=="/album/gif.js"||uri=="/mobile.js"||uri=="/app.webmanifest"||uri=="/icon192.png"||uri=="/icon512.png"))){
       holdGifForWeb();releaseGif();httpQuietUntil=millis()+250u;
     }
     if(uri=="/album/upload"&&method=="POST"){
@@ -1139,7 +1199,7 @@ void loop() {
     normalStarted=true;normalStartedAt=now;
     tft.init(240,240,SPI_MODE3);tft.setRotation(TFT_ROTATION);tft.invertDisplay(true);tft.setTextWrap(false);
     analogWriteRange(1023);analogWriteFreq(22000);applyBrightness();graphicsReady=true;
-    LittleFS.setConfig(LittleFSConfig(false));fsReady=LittleFS.begin();
+    fsReady=selectVolume(timings.volume)&&LittleFS.begin();
     if(fsReady){
       LittleFS.remove("/aap-upload.tmp");
       if(albumConfig.slot&&!aap_gif::exists(albumConfig.slot))albumConfig.slot=0;

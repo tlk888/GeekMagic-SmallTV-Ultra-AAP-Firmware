@@ -26,9 +26,7 @@ void albumPage(){
     "<style>body{font:17px system-ui;max-width:620px;margin:auto;padding:18px;background:#eef4fa;color:#18334e}*{box-sizing:border-box}a{color:#125eaf}form,section{background:#ffffff;padding:14px;border-radius:12px;margin:12px 0}button,input,select{font:inherit;min-height:48px;width:100%;margin:8px 0;padding:9px;border-radius:8px;color:#18334e;background:#f7faff;border:1px solid #c6d6e6}button{background:#125eaf;color:#fff;font-weight:650}label{display:block;margin:10px 0}input[type=checkbox]{width:24px;min-height:24px;margin:10px;vertical-align:middle}small{color:#48617a}[hidden]{display:none!important}#gifPreview{margin:12px 0;text-align:center}#gifStage{position:relative;display:inline-block;max-width:100%;overflow:hidden;vertical-align:middle;background:#000}#gifImage{display:block;width:100%;height:auto}#gifCropBox{position:absolute;border:3px solid #fffffff7;box-shadow:0 0 0 1000px #ffffffe8;cursor:move;touch-action:none}#gifCropHandle{position:absolute;right:0;bottom:0;width:28px;height:28px;background:#fff;border:1px solid #444;cursor:nwse-resize;touch-action:none}#gifCropControls{text-align:left}input[type=range]{padding:0;accent-color:#125eaf}button:disabled{opacity:.5}</style>"
     "<h1>GIF album</h1><a href='/'>Display settings</a><h2>Playlist</h2>");
   if(!fsReady){
-    p+=F("<section>Storage not mounted. Initializing erases only the filesystem partition (old files may be lost). Firmware and EEPROM Wi-Fi settings are not affected."
-      "<form method='post' action='/album/init'><input type='hidden' name='csrf' value='");p+=csrfToken;
-    p+=F("'><label><input type='checkbox' name='confirm' value='1' required> I agree to erase the filesystem partition</label><button>Initialize LittleFS</button></form></section>");
+    p+=F("<p>Storage unavailable</p><a href='/settings#storage'>Album storage</a>");
   }else{
     if(haveInfo){p+=F("<p>Storage: ");p+=String(info.usedBytes/1024);p+=F(" / ");p+=String(info.totalBytes/1024);p+=F(" KiB used &middot; ");p+=String(budget/1024);p+=F(" KiB available after reserve</p>");}
     if(legacy){
@@ -41,12 +39,21 @@ void albumPage(){
       p+=F("</details>");
     }
     bool freeSlot=false;
+    p+=F("<form action='/album/settings' method='post'><button type='submit' hidden>Save playlist</button><input type='hidden' name='csrf' value='");p+=csrfToken;
+    p+=F("'><label>GIF selection<select name='slot'><option value='0'>Playlist (slot order)</option>");
+    for(unsigned i=1;i<=aap_gif::SLOTS;++i)if(present[i]){
+      p+=F("<option value='");p+=String(i);p+="'";if(albumConfig.slot==i)p+=F(" selected");
+      p+=F(">Slot ");p+=String(i);p+=F("</option>");
+    }
+    p+=F("</select></label><p>Seconds per GIF (5–120)</p>");
     for(unsigned i=1;i<=aap_gif::SLOTS;++i){
       if(!present[i]){freeSlot=true;continue;}
-      size_t bytes=sizes[i];
-      p+=F("<section><strong>Slot ");p+=String(i);p+=F("</strong> &middot; ");p+=String(bytes/1024.0,1);p+=F(" KiB &middot; <a href='/album/file?slot=");p+=String(i);p+=F("'>View GIF</a>");
-      p+=F("<form method='post' action='/album/delete'><input type='hidden' name='csrf' value='");p+=csrfToken;p+=F("'><input type='hidden' name='slot' value='");p+=String(i);p+=F("'><button>Delete slot ");p+=String(i);p+=F("</button></form></section>");
+      p+=F("<div class='duration'><a href='/album/file?slot=");p+=String(i);p+=F("'>Slot ");p+=String(i);
+      p+=F("<br><small>");p+=String(sizes[i]/1024.0,1);p+=F(" KiB</small></a><input type='number' required min='5' max='120' aria-label='Slot ");
+      p+=String(i);p+=F("' name='g");p+=String(i);p+=F("' value='");p+=String(gifSeconds(i));
+      p+=F("'><button class='danger' name='remove' value='");p+=String(i);p+=F("' formaction='/album/delete' formnovalidate>Delete</button></div>");
     }
+    p+=F("<button type='submit'>Save playlist</button></form>");
     if(freeSlot){
       p+=F("<form id='upload' data-block='");p+=String(haveInfo?info.blockSize:4096);p+=F("' data-budget='");p+=String(budget);p+=F("' method='post' enctype='multipart/form-data' action='/album/upload?csrf=");p+=csrfToken;
       p+=F("'><label>Free slot <select id='uploadSlot'>");
@@ -85,48 +92,87 @@ void albumPage(){
 void carouselPage(){
   if(!auth())return;
   noCache();
-  uint16_t slots=0;
-  if(fsReady)for(unsigned i=1;i<=aap_gif::SLOTS;++i)if(aap_gif::exists(i))slots|=1u<<(i-1);
-  webPage.render([&](WebPage& p){
-  p+=F(AAP_HEAD "<title>AAP Carousel</title><h1>Carousel</h1><h2>Playback settings</h2><form action='/album/settings' method='post'><input type='hidden' name='csrf' value='");p+=csrfToken;
-  p+=F("'><label>GIF selection <select name='slot'><option value='0'>Playlist (slot order)</option>");
-  for(unsigned i=1;i<=aap_gif::SLOTS;++i)if(slots&(1u<<(i-1))){p+=F("<option value='");p+=String(i);p+="'";if(albumConfig.slot==i)p+=F(" selected");p+=F(">Slot ");p+=String(i);p+=F("</option>");}
-  p+=F("</select></label><label>Seconds per GIF (5–120)<input name='gifSeconds' type='number' min='5' max='120' value='");p+=String(albumConfig.gifSeconds);
-  p+=F("'></label><label>Seconds per screen (5–120)<input name='slideSeconds' type='number' min='5' max='120' value='");p+=String(albumConfig.slideSeconds);
-  p+=F("'></label><p>Auto carousel plays every GIF in slot order before returning to the other screens. Seconds per GIF applies to the playlist. Seconds per screen applies to other screens and a fixed GIF slot.</p><strong>Carousel screens</strong>");
-  const char* names[]={"Calendar clock","24-hour charts","5-day forecast","GIF playlist","Sun &amp; Moon"};
-  for(unsigned i=0;i<CAROUSEL_COUNT;++i){if(!(CAROUSEL_MASK&(1u<<i)))continue;p+=F("<label><input type='checkbox' name='s");p+=String(i);p+=F("' value='1'");if(albumConfig.mask&(1u<<i))p+=F(" checked");p+='>';p+=names[i];p+=F("</label>");}
-  p+=F("<button>Save playback settings</button></form><p><a href='/'>Choose the active screen</a></p>");
-  if(aap_face::english)p+=F("<i hidden id=langEN></i>");
+  webPage.render([](WebPage& p){
+    p+=F(AAP_HEAD "<title>AAP Carousel</title><h1>Carousel</h1><form action='/carousel' method='post'><input type='hidden' name='csrf' value='");p+=csrfToken;
+    p+=F("'><p>Seconds per screen (5–120)</p>");
+    const char* names[]={"Calendar clock","24-hour charts","5-day forecast","GIF album","Sun &amp; Moon"};
+    for(unsigned i=0;i<CAROUSEL_COUNT;++i){
+      p+=F("<div class='duration'><label><input type='checkbox' name='s");p+=String(i);p+=F("' value='1'");
+      if(albumConfig.mask&(1u<<i))p+=F(" checked");
+      p+='>';p+=names[i];p+=F("</label>");
+      if(CAROUSEL_MODES[i]==MODE_GIF)p+=F("<a href='/album'>Album</a>");
+      else{
+        p+=F("<input type='number' required min='5' max='120' aria-label='");p+=names[i];
+        p+=F("' name='t");p+=String(i);p+=F("' value='");p+=String(timings.screen[i]);p+=F("'>");
+      }
+      p+=F("</div>");
+    }
+    p+=F("<p>GIF playback follows the album selection and timings.</p><button>Save playback settings</button></form>");
+    if(aap_face::english)p+=F("<i hidden id=langEN></i>");
   });
 }
+bool albumReceiving();
+void discardAlbumUpload();
 void initAlbum(){
   if(!albumAuth())return;
-  if(fsReady||server.arg("confirm")!="1"){server.send(400,"text/plain","Already initialized or confirmation missing");return;}
-  if(!LittleFS.format()){server.send(500,"text/plain","Filesystem format failed");return;}
-  fsReady=LittleFS.begin();if(!fsReady){server.send(500,"text/plain","Filesystem mount failed");return;}
-  resetSlides();redirectAlbum();
+  uint8_t volume;
+  if(server.arg("confirm")!="erase"||!parseNumber(server.arg("volume"),0,1,volume)){
+    server.send(400,"text/plain","Confirm album erasure and capacity");return;
+  }
+  if(!normalStarted||albumReceiving()||Update.isRunning()||!validLayout()){
+    server.send(409,"text/plain","Storage busy or incompatible flash layout");return;
+  }
+  resetSlides();discardAlbumUpload();
+  if(!selectVolume(volume)){fsReady=false;server.send(500,"text/plain","Storage unavailable");return;}
+  fsReady=false;
+  if(!LittleFS.format()||!LittleFS.begin()){
+    server.send(500,"text/plain","Filesystem format failed");return;
+  }
+  AlbumConfig c=albumConfig;c.slot=0;
+  Timings t=timings;t.volume=volume;memset(t.gif,c.gifSeconds,sizeof t.gif);
+  if(!savePlayback(c,t)){
+    LittleFS.end();server.send(500,"text/plain","Cannot save storage layout");return;
+  }
+  fsReady=true;gifPaused=false;redirectAlbum();
 }
 void albumSettings(){
   if(!albumAuth())return;
-  AlbumConfig c=albumConfig;c.mask=0;
-  if(!parseNumber(server.arg("slot"),0,aap_gif::SLOTS,c.slot)||!parseNumber(server.arg("slideSeconds"),5,120,c.slideSeconds)||!parseNumber(server.arg("gifSeconds"),5,120,c.gifSeconds)||(c.slot&&(!fsReady||!aap_gif::exists(c.slot)))){
-    server.send(400,"text/plain","Invalid playback settings");return;
+  AlbumConfig c=albumConfig;Timings t=timings;
+  if(!fsReady||!parseNumber(server.arg("slot"),0,aap_gif::SLOTS,c.slot)||(c.slot&&!aap_gif::exists(c.slot))){
+    server.send(400,"text/plain","Invalid GIF selection");return;
   }
-  for(unsigned i=0;i<CAROUSEL_COUNT;++i)if((CAROUSEL_MASK&(1u<<i))&&server.arg(String("s")+i)=="1")c.mask|=1u<<i;
+  for(unsigned i=1;i<=aap_gif::SLOTS;++i)if(aap_gif::exists(i)){
+    if(!parseNumber(server.arg(String("g")+i),5,120,t.gif[i-1])){
+      server.send(400,"text/plain","Check GIF durations or reload album");return;
+    }
+  }
+  if(!savePlayback(c,t)){server.send(500,"text/plain","Cannot save playlist");return;}
+  resetSlides();redirectAlbum();
+}
+void carouselSettings(){
+  if(!albumAuth())return;
+  AlbumConfig c=albumConfig;Timings t=timings;c.mask=0;
+  for(unsigned i=0;i<CAROUSEL_COUNT;++i){
+    if(server.arg(String("s")+i)=="1")c.mask|=1u<<i;
+    if(CAROUSEL_MODES[i]!=MODE_GIF&&!parseNumber(server.arg(String("t")+i),5,120,t.screen[i])){
+      server.send(400,"text/plain","Invalid screen duration");return;
+    }
+  }
   if(!c.mask){server.send(400,"text/plain","Select at least one carousel screen");return;}
-  if(!saveAlbum(c)){server.send(500,"text/plain","Cannot save playback settings");return;}
+  if(!savePlayback(c,t)){server.send(500,"text/plain","Cannot save playback settings");return;}
   resetSlides();server.sendHeader("Location","/carousel");server.send(303,"text/plain","Saved");
 }
 void deleteAlbum(){
   if(!albumAuth())return;
   uint8_t slot=0;
   const bool old=server.arg("legacy")=="1";
-  if(!fsReady||!parseNumber(server.arg("slot"),1,aap_gif::SLOTS,slot)||!(old?LittleFS.exists(legacyPath(slot)):aap_gif::exists(slot))){server.send(404,"text/plain","GIF not found");return;}
+  if(!fsReady||!parseNumber(server.arg(old?"slot":"remove"),1,aap_gif::SLOTS,slot)||!(old?LittleFS.exists(legacyPath(slot)):aap_gif::exists(slot))){server.send(404,"text/plain","GIF not found");return;}
   resetSlides();
   if(old){if(LittleFS.remove(legacyPath(slot)))redirectAlbum();else server.send(500,"text/plain","Cannot remove old file");return;}
   if(!LittleFS.remove(aap_gif::path(slot))){server.send(500,"text/plain","Cannot delete GIF");return;}
-  if(albumConfig.slot==slot){AlbumConfig c=albumConfig;c.slot=0;if(!saveAlbum(c)){albumConfig.slot=0;server.send(500,"text/plain","Deleted, but selection could not be saved");return;}}
+  AlbumConfig c=albumConfig;if(c.slot==slot)c.slot=0;
+  Timings t=timings;t.gif[slot-1]=c.gifSeconds;
+  if(!savePlayback(c,t)){albumConfig.slot=c.slot;server.send(500,"text/plain","Deleted, but settings could not be saved");return;}
   redirectAlbum();
 }
 void viewGif(){

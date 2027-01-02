@@ -1,6 +1,6 @@
 # GeekMagic SmallTV Ultra · AAP Firmware
 
-**v0.4.34 RC** · [Русский](README.ru.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+**v0.5.0** · [Русский](README.ru.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 A desktop clock, weather display and animated GIF player for the ESP-12F SmallTV Ultra. Set up the display from a phone or computer on your LAN. Playback runs on the device.
 
@@ -27,12 +27,17 @@ The letters show where the wind comes from. The arrow follows the air. For examp
 
 ### Mobile controls
 
-Choose **Display → Language → English** and apply. The device saves one language for both interfaces. City names stay as entered. On Russian defaults, look for **Экран → Язык → English → Apply display settings**. The dashboard uses LAN HTTP. Home screen shortcuts and fullscreen depend on browser support.
+- **Display** — pick a mode and tap Apply.
+- **Album** — choose one slot or the ordered playlist. Set 5–120 seconds for each GIF. In standalone album mode a single selected file loops continuously.
+- **Carousel** — enable screens and set 5–120 seconds for each. The album plays its full selection using its own per-file durations.
+- **Settings** — select the language, brightness, time zone and weather location. Diagnostics and storage controls are here too. To switch from Russian, choose **Настройки → Язык → English → Save settings**. City names stay as entered.
+- **Update** — install firmware. Use trusted LAN HTTP. Shortcut and fullscreen support depend on the browser.
 
-Open **Weather** at `/weather` to change the city or refresh interval. Saving returns to the weather settings.
+On the clock, wind speed is in m/s, humidity in percent and pressure in mmHg. The lunar screen shows the current quarter of the lunar cycle and the illuminated fraction.
 
-Open **Carousel** at `/carousel`, select screens, choose **Playlist (slot order)** and save the intervals. Enable **Auto carousel** under Display. Seconds per GIF applies to the playlist. A fixed slot uses seconds per screen.
+### Album storage
 
+The original 1000 KiB LittleFS region remains the default. A routine update requires no formatting. **Formatting at either capacity erases the entire album.** To expand, first download your GIFs using their slot links. In Settings → Album storage, select 2024 KiB, confirm erasure, format, then upload the GIFs again. Filesystem overhead and reserved space reduce usable capacity. Back up files before downgrading. Older OTA layouts may overwrite part of the expanded volume.
 
 ## Chasing 25 FPS
 
@@ -56,11 +61,13 @@ Open **Carousel** at `/carousel`, select screens, choose **Playlist (slot order)
 
 ## Release history
 
-Use **0.4.33** for normal playback. Historical builds backport its per-device password for comparison. FPS figures come from the original firmware. Back up settings and GIFs before downgrading.
+0.4.34 RC retains the original filesystem and a separate weather page. 0.5.0 groups settings and supports optional album expansion. Download the GIFs before downgrading.
 
 | Version | Changes | FPS | Downloads |
 |---|---|---:|---|
-| 0.4.33 | Recommended. Automatic acceleration and full album rotation. | — | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.33) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.33) |
+| 0.5.0 | Settings, per-item timing and optional LittleFS expansion | — | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.5.0) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.5.0) |
+| 0.4.34 RC | Weather, GIF editing and two languages | — | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.34-rc.1) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.34-rc.1) |
+| 0.4.33 | Automatic acceleration and full album rotation. | — | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.33) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.33) |
 | 0.4.30 | Experimental. Select Test FIFO 16 + deadline at /gif-cpu. Switching files may pause playback. | 24.83 | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.30-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.30-public) |
 | 0.4.27 | 1 KiB reads. Restores the wide dictionary when memory recovers. Measured in LZW 6 mode. | ≈22.5 | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.27-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.27-public) |
 | 0.4.24 | Up to four rows per SPI batch. GIF-only playback. Legacy AAP files no longer play. | 19.96 | [GitHub](https://github.com/tlk888/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.24-public) · [GitVerse](https://gitverse.ru/tlk/GeekMagic-SmallTV-Ultra-AAP-Firmware/releases/tag/v0.4.24-public) |

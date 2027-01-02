@@ -64,6 +64,22 @@ def validate_image(data: bytes) -> None:
         raise ValueError(f"ESP8266 image CRC mismatch: {crc:08X} != {expected_crc:08X}")
 
 
+def check_layout(elf: Path) -> None:
+    # pyelftools ships with PlatformIO in the project virtual environment.
+    script = """
+import sys
+from elftools.elf.elffile import ELFFile
+expected={"_FS_start":0x40400000, "_FS_end":0x405fa000, "_EEPROM_start":0x405fb000, "_FS_block":8192, "_FS_page":256}
+with open(sys.argv[1],"rb") as f:
+    table=ELFFile(f).get_section_by_name(".symtab")
+    actual={s.name:s["st_value"] for s in table.iter_symbols() if s.name in expected}
+if actual!=expected:
+    raise SystemExit("Unexpected flash layout. Do not upload. "+str(actual))
+print("Verified OTA area, LittleFS bounds and EEPROM address")
+"""
+    run(str(PYTHON), "-c", script, str(elf))
+
+
 def main() -> None:
     from pack_web import pack
     pack()
@@ -85,6 +101,7 @@ def main() -> None:
         env["PLATFORMIO_BUILD_DIR"] = str(BUILD)
         env["PLATFORMIO_BUILD_FLAGS"] = "-DAAP_PUBLIC_BUILD=1"
     run(str(PYTHON), "-m", "platformio", "run", "-e", "aap_ultra", env=env)
+    check_layout(OUTPUT.with_suffix(".elf"))
     data = OUTPUT.read_bytes()
     if PUBLIC != (b"AAP PUBLIC BUILD" in data):
         raise ValueError("Unexpected image type")

@@ -20,7 +20,7 @@ struct Curve {
     char b[36];
     if(!valid)snprintf(b,sizeof b,"-- %s",unit);
     else if(lo==hi)snprintf(b,sizeof b,"%d %s",lo,unit);
-    else snprintf(b,sizeof b,"%d / %d %s",lo,hi,unit);
+    else snprintf(b,sizeof b,"%d - %d %s",lo,hi,unit);
     metric(t,x,y,b,c,109,18);
   }
   void draw(Adafruit_ST7789& t,int top,int bottom,uint16_t c)const{
@@ -155,9 +155,10 @@ inline void sky(Adafruit_ST7789& t,time_t now){
   char b[40];strftime(b,sizeof b,"%d.%m.%Y",&local);
   metric(t,180,3,b,WHITE,105,18);metric(t,57,3,loc.city,CYAN,109,18);
   double phase=lunarAngle(now);
-  const char* const names[]={tr("Новолуние","New moon"),tr("Растущий серп","Waxing crescent"),tr("Первая четверть","First quarter"),tr("Растущая Луна","Waxing gibbous"),tr("Полнолуние","Full moon"),tr("Убывающая Луна","Waning gibbous"),tr("Посл. четверть","Last quarter"),tr("Убывающий серп","Waning crescent")};
+  const int quarter=1+int(phase/(90*RAD))%4;
   moonDisk(t,37,55,phase);
-  metric(t,149,31,names[int(phase/(45*RAD)+0.5)%8],WHITE,111,19);
+  snprintf(b,sizeof b,tr("%d-я четверть","Quarter %d"),quarter);
+  metric(t,149,30,b,WHITE,111,21);
   snprintf(b,sizeof b,tr("Свет %d%%","Lit %d%%"),int(lround(50*(1-cos(phase)))));
   metric(t,149,52,b,0xff96,111,20);
   t.drawFastHLine(6,84,228,BORDER);
@@ -167,9 +168,9 @@ inline void sky(Adafruit_ST7789& t,time_t now){
   const double alt[]={-0.833,-6,-12,-18};
   const uint16_t colors[]={SUN,CYAN,0x751f,VIOLET};
   for(int i=0;i<4;i++){
-    int y=107+31*i;
+    int y=i?144+29*(i-1):107;
     t.drawFastHLine(6,y,228,0x18e5);
-    metric(t,55,y+6,labels[i],colors[i],106,17);
+    metric(t,54,y+(i?6:7),labels[i],colors[i],100,i?16:21);
     for(int k=0;k<2;k++){
       int minutes=day.event(alt[i],k);
       uint32_t api=k?f.sunset:f.sunrise;
@@ -177,7 +178,7 @@ inline void sky(Adafruit_ST7789& t,time_t now){
         minutes=((int64_t(api)+f.utcOffset)%86400)/60;
       if(minutes<0)strcpy(b,"--:--");
       else snprintf(b,sizeof b,"%02d:%02d",minutes/60,minutes%60);
-      metric(t,k?206:142,y+4,b,minutes<0?MUTED:WHITE,59,21);
+      metric(t,k?206:142,y+(i?5:4),b,minutes<0?MUTED:WHITE,62,i?18:26);
     }
   }
 }

@@ -366,7 +366,7 @@ class CalendarFace {
     if(!w.valid){metric(t,40,120,"--",MUTED,62,28);return;}
     char b[32];
     int cy=second.count?107:99;
-    symbol(t,16,cy,w.code,w.day);
+    symbol(t,18,cy,w.code,w.day);
     temperature(t,w.temp,cy);
     if(w.wind>=0)snprintf(b,sizeof b,w.wind<10?"%.1f":"%.0f",w.wind);
     else strcpy(b,"--");
@@ -374,11 +374,11 @@ class CalendarFace {
     const int windY=second.count?131:128;
     compass(t,12,windY,from,7);
     metric(t,12,windY+7,windLabel(from),0x5ff6,21,12);
-    metric(t,40,windY-13,b,WHITE,32,21);
-    metric(t,68,windY-9,tr("м/с","m/s"),0x47f3,23,15);
+    // Centre the digits on the whole wind mark including its bearing label.
+    metric(t,49,windY-8,b,WHITE,52,22);
     t.fillTriangle(6,157,18,157,12,147,CYAN);t.fillCircle(12,157,6,CYAN);
     t.fillCircle(10,156,2,WHITE);
-    if(w.humidity>=0)snprintf(b,sizeof b,"%d%%",w.humidity);else strcpy(b,"--");
+    if(w.humidity>=0)snprintf(b,sizeof b,"%d",w.humidity);else strcpy(b,"--");
     metric(t,49,144,b,WHITE,56,22);
     if(w.pressure>0)snprintf(b,sizeof b,"%d",w.pressure);else strcpy(b,"--");
     barometer(t,12,177);metric(t,49,166,b,WHITE,55,22);
